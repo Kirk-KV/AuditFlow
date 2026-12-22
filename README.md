@@ -82,6 +82,11 @@ The workflow is decision-oriented rather than form-oriented:
 4. Observations are generated only from explicit workpaper proposals.
 5. Reports and the archive are rebuilt from structured source artifacts.
 
+Start with `auditflow doctor` and `auditflow init --interactive`. Inside the project,
+run `auditflow status --details` and preview changes with `auditflow refresh --dry-run`.
+Run `auditflow refresh` and open the board with `quarto preview audit_overview.qmd`.
+Use `auditflow check --for report` before release. See the [CLI guide](docs/vscode_cli.md).
+
 Common commands:
 
 ```bash

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,8 @@ from auditflow.blocks import (
     stamp_observations_digest,
     update_front_matter,
 )
+from auditflow.commands.audit_program import get_risk_reasoning, get_risk_title
+from auditflow.commands.evidence import EXCLUDED_FILE_NAMES
 from auditflow.localization import (
     load_messages,
     message,
@@ -21,8 +24,8 @@ from auditflow.localization import (
     read_project_language,
     translated_term,
 )
+from auditflow.scope import scope_history
 from auditflow.yaml_io import read_optional_yaml_mapping
-from auditflow.commands.evidence import EXCLUDED_FILE_NAMES
 
 
 @dataclass(frozen=True)
@@ -139,18 +142,10 @@ def build_one_page_story(project_root: Path) -> str:
         [message(messages, "archive.observations"), len(observations)],
     ]
 
-    return "\n".join(
-        [
-            md_table(
-                [message(messages, "archive.item"), message(messages, "archive.value")],
-                rows,
-                empty_text=message(messages, "archive.no_data"),
-            ),
-            "",
-            "::: {.manual-block}",
-            message(messages, "archive.story_prompt"),
-            ":::",
-        ]
+    return md_table(
+        [message(messages, "archive.item"), message(messages, "archive.value")],
+        rows,
+        empty_text=message(messages, "archive.no_data"),
     )
 
 
@@ -187,8 +182,8 @@ def build_planning_decisions(project_root: Path) -> str:
         if isinstance(risk, dict):
             included_rows.append([
                 risk.get("id", ""),
-                risk.get("title", ""),
-                risk.get("rationale", ""),
+                get_risk_title(risk),
+                get_risk_reasoning(risk),
                 risk.get("planned_response", ""),
             ])
 
@@ -197,8 +192,8 @@ def build_planning_decisions(project_root: Path) -> str:
         if isinstance(risk, dict):
             excluded_rows.append([
                 risk.get("id", ""),
-                risk.get("title", ""),
-                risk.get("rationale", ""),
+                get_risk_title(risk),
+                get_risk_reasoning(risk),
             ])
 
     return "\n\n".join(
@@ -221,23 +216,17 @@ def build_planning_decisions(project_root: Path) -> str:
 
 
 def build_scope_risk_evolution(project_root: Path) -> str:
-    planning = read_optional_yaml_mapping(project_root / "01_planning" / "planning_decision.yml")
-    scope = planning.get("scope", {})
-    in_scope = scope.get("in_scope", []) or []
-    out_scope = scope.get("out_of_scope", []) or []
     messages = project_messages(project_root)
-
-    return "\n".join(
-        [
-            f"## {message(messages, 'archive.final_in_scope')}",
-            "\n".join(f"- {text(item)}" for item in in_scope if text(item))
-            or message(messages, "archive.not_documented"),
-            "",
-            f"## {message(messages, 'archive.final_out_of_scope')}",
-            "\n".join(f"- {text(item)}" for item in out_scope if text(item))
-            or message(messages, "archive.not_documented"),
-        ]
-    )
+    sections = []
+    for label, scope in zip(("original", "planned", "actual"), scope_history(project_root)):
+        sections.append("## " + message(messages, f"archive.scope_{label}"))
+        for key in ("in_scope", "out_of_scope", "rationale"):
+            if key == "rationale" and not scope.get(key):
+                continue
+            sections.append("**" + message(messages, f"planning.{key}") + "**")
+            sections.append("\n".join(f"- {item}" for item in scope.get(key, []))
+                            or message(messages, "archive.not_documented"))
+    return "\n\n".join(sections)
 
 
 def build_testing_traceability(project_root: Path) -> str:
@@ -314,25 +303,31 @@ def build_blocks(project_root: Path) -> dict[str, str]:
     }
 
 
-def update_archive(project_root: Path, reset: bool = False) -> ArchiveUpdate:
+def update_archive(project_root: Path, reset: bool = False, *, evidence_root: Path | None = None) -> ArchiveUpdate:
     archive_dir = project_root / "09_archive"
     archive_dir.mkdir(parents=True, exist_ok=True)
     archive_path = archive_dir / "audit_story.qmd"
 
-    if reset or not archive_path.exists():
-        archive_path.write_text(
-            read_localized_template("audit_story.qmd", read_project_language(project_root)),
-            encoding="utf-8",
-        )
-
-    content = archive_path.read_text(encoding="utf-8")
+    content = (read_localized_template("audit_story.qmd", read_project_language(project_root))
+               if reset or not archive_path.exists() else archive_path.read_text(encoding="utf-8"))
     missing = missing_block_names(content, ARCHIVE_BLOCK_NAMES)
     digest = observations_digest(project_root)
     content = update_front_matter(
         content,
         lambda front_matter: stamp_observations_digest(front_matter, digest),
     )
-    content = replace_auto_blocks(content, build_blocks(project_root))
+    # Previous versions put the editable narrative inside an AUTO block.
+    legacy = re.search(r"<!-- AUTO:ONE_PAGE_STORY START -->(.*?)<!-- AUTO:ONE_PAGE_STORY END -->",
+                       content, re.S)
+    if legacy and "MANUAL:STORY START" not in content:
+        narrative = re.search(r"::: \{\.manual-block\}.*?:::", legacy[1], re.S)
+        if narrative:
+            content = (content[:legacy.end()] + "\n\n<!-- MANUAL:STORY START -->\n"
+                       + narrative[0] + "\n<!-- MANUAL:STORY END -->" + content[legacy.end():])
+    blocks = build_blocks(project_root)
+    if evidence_root:
+        blocks["EVIDENCE_MAP"] = build_evidence_map(evidence_root)
+    content = replace_auto_blocks(content, blocks, keep_unknown=True)
     archive_path.write_text(content, encoding="utf-8")
 
     return ArchiveUpdate(path=archive_path, missing_blocks=missing)

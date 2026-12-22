@@ -28,11 +28,13 @@ auditflow:
 | Audit | Procurement Process Audit |
 | Program rows | 4 |
 | Observations | 3 |
+<!-- AUTO:ONE_PAGE_STORY END -->
 
+<!-- MANUAL:STORY START -->
 ::: {.manual-block}
 Add a short narrative explaining what changed from initial plan to final conclusion.
 :::
-<!-- AUTO:ONE_PAGE_STORY END -->
+<!-- MANUAL:STORY END -->
 
 # What we started with
 
@@ -52,9 +54,9 @@ Add a short narrative explaining what changed from initial plan to final conclus
 
 | Risk ID | Title | Rationale | Planned response |
 | --- | --- | --- | --- |
-| R-001 | Unauthorized purchases |  |  |
-| R-002 | Duplicate payments |  |  |
-| R-003 | Split purchases below approval threshold |  |  |
+| R-001 | Unauthorized purchases | Controls are described and testable. Data indicates release-before-approval candidates. |  |
+| R-002 | Duplicate payments | Duplicate indicators exist, but C-003 has weak design. Use data analysis, not formal control testing. |  |
+| R-003 | Split purchases below approval threshold | No formal control is described. Use red-flag analysis. |  |
 
 
 
@@ -62,22 +64,68 @@ Add a short narrative explaining what changed from initial plan to final conclus
 
 | Risk ID | Title | Rationale |
 | --- | --- | --- |
-| R-004 | Incomplete goods receipt before invoice payment |  |
+| R-004 | Incomplete goods receipt before invoice payment | Goods receipt linkage is incomplete and the current audit scope is intentionally focused. |
 <!-- AUTO:PLANNING_DECISIONS END -->
 
 # Scope and risk evolution
 
 <!-- AUTO:SCOPE_RISK_EVOLUTION START -->
-## Final in-scope areas
+## Initial scope
+
+**In scope**
+
 - Purchase order approval
 - Invoice matching
 - Payment approval
 
-## Final out-of-scope areas
+**Out of scope**
+
 - Goods receipt
 - Supplier master data changes relevant to payments
 - Strategic sourcing
 - Supplier performance management
+
+**Rationale**
+
+- this is a synthetic audit and I don't need a lot of processes in scope
+
+## Planned scope
+
+**In scope**
+
+- Purchase order approval
+- Invoice matching
+- Payment approval
+
+**Out of scope**
+
+- Goods receipt
+- Supplier master data changes relevant to payments
+- Strategic sourcing
+- Supplier performance management
+
+**Rationale**
+
+- this is a synthetic audit and I don't need a lot of processes in scope
+
+## Actual scope
+
+**In scope**
+
+- Purchase order approval
+- Invoice matching
+- Payment approval
+
+**Out of scope**
+
+- Goods receipt
+- Supplier master data changes relevant to payments
+- Strategic sourcing
+- Supplier performance management
+
+**Rationale**
+
+- this is a synthetic audit and I don't need a lot of processes in scope
 <!-- AUTO:SCOPE_RISK_EVOLUTION END -->
 
 # What we tested and what we concluded

@@ -4,6 +4,47 @@ AuditFlow uses VSCode as a practical audit workspace and the CLI as the command 
 
 The command set is intentionally small. Commands should create or refresh artifacts; they should not replace audit judgment.
 
+## Everyday use
+
+Run `auditflow doctor` to check the local tools, then `auditflow init --interactive` for a guided start.
+New projects include local YAML schemas and tasks under **Tasks → Run Task → AuditFlow**.
+The validate task sends diagnostics to Problems. Existing projects can add missing files with
+`auditflow init .`. Merge any custom settings and tasks with the new templates separately.
+
+```bash
+auditflow status --details
+auditflow refresh --dry-run
+auditflow refresh
+quarto preview audit_overview.qmd
+auditflow check --for fieldwork
+auditflow check --for report
+auditflow check --for archive
+```
+
+Use `auditflow overview` to rebuild just the linked overview. Its contents are generated.
+Conclusion counts reflect edits to the template. Audits without findings need no placeholder
+observations. The detailed status and overview compare evidence if a manifest exists.
+The fieldwork check covers planning and the program. Report checks include workpapers,
+proposals, observations, evidence, unfilled sections, draft notices and stale data.
+Archive checks include the audit story. Errors return exit code 1. Add `--strict` to fail on warnings.
+
+Refresh updates planning tables, the program view, tracked workpaper titles, existing observation
+links, report and archive sections and the overview. It leaves the program YAML, new procedures,
+workpaper bodies, new observations, timeline and evidence baseline to explicit commands.
+Preview changes with `--dry-run` on init, refresh, create, feedback, timeline refresh and evidence
+refresh. Previews of individual generators exclude administrative timeline events.
+
+Move first-run suggestions from `pending_risks` to `included_risks` or `excluded_risks`.
+Each recommended test can supply an ID, a risk, an optional control and a test objective.
+For multiple tests of the same risk and control, supply distinct IDs such as `T-001` and `T-002`.
+The program keeps existing IDs, references and refinements. Adding procedures returns the program
+to draft. Ambiguous assignments and unmatched old procedures require reconciliation before writing.
+
+The report uses planning scope with initial scope as fallback. Adjust actual coverage in
+`07_reporting/actual_scope.yml` alongside the report. Each of `in_scope`, `out_of_scope` and
+`rationale` accepts a list. Use `null` to inherit and `[]` to clear. Refresh to see the three
+stages of scope in the archive.
+
 ## Current Commands
 
 ```bash
@@ -108,8 +149,9 @@ Creates one workpaper per audit program row:
 05_workpapers/WP-*.qmd
 ```
 
-Rerunning updates the existing QMD title from the audit program and preserves
-the body. Use `--overwrite` only to recreate the whole workpaper.
+Rerunning keeps workpaper bodies and auditor-edited titles in new templates.
+On legacy workpapers without `generated_title`, this command replaces the title.
+Use `refresh` to leave legacy titles alone. Use `--overwrite` only to recreate the whole workpaper.
 
 ## `auditflow create observations`
 

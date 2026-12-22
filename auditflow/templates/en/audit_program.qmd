@@ -7,7 +7,7 @@ format:
     page-layout: full
 ---
 
-Edit the program in `audit_program.yml` and rerun `auditflow create audit-program` to refresh this table.
+Edit the program in `audit_program.yml` and run `auditflow refresh` to refresh this table.
 
 <!-- AUTO:AUDIT_PROGRAM START -->
 <!-- AUTO:AUDIT_PROGRAM END -->

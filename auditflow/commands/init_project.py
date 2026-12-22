@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -204,6 +205,17 @@ def create_initial_project(
         ),
         project_root / "04_evidence" / "README.md",
     )
+
+    schemas = Path(__file__).resolve().parents[1] / "schemas"
+    for name in ("initial", "planning", "audit_program", "observations"):
+        target = project_root / ".vscode/schemas" / f"{name}.schema.json"
+        if name == "initial":
+            sources = [json.loads((schemas / f"{part}.schema.json").read_text(encoding="utf-8"))
+                       for part in ("audit", "risks")]
+            content = json.dumps({"allOf": sources}, ensure_ascii=False, indent=2)
+        else:
+            content = (schemas / target.name).read_text(encoding="utf-8")
+        record_file(write_text_if_missing(target, content, overwrite=overwrite), target)
 
     for file_name in ["settings.json", "tasks.json", "extensions.json"]:
         target_path = project_root / ".vscode" / file_name

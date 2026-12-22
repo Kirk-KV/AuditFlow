@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,6 @@ import yaml
 
 from auditflow.errors import AuditFlowDataError
 from auditflow.yaml_io import read_yaml_mapping, write_yaml
-
 
 OBSERVATION_SECTION_PATTERN = re.compile(
     r"^##[ \t]+(?:Observation proposal|Potential observation|"
@@ -30,7 +30,10 @@ GENERATED_FIELDS = (
 
 
 def load_yaml_text(text: str, source: Path) -> dict[str, Any]:
-    data = yaml.safe_load(text) or {}
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise AuditFlowDataError(f"Invalid observation block in {source}: {exc}") from exc
 
     if not isinstance(data, dict):
         raise AuditFlowDataError(f"Observation block must be a YAML mapping: {source}")
@@ -126,6 +129,8 @@ def index_program_rows(audit_program: dict[str, Any]) -> dict[str, dict[str, Any
 
         workpaper_ref = row.get("workpaper_ref")
         if workpaper_ref:
+            if str(workpaper_ref) in result:
+                raise AuditFlowDataError(f"Duplicate workpaper_ref: {workpaper_ref}")
             result[str(workpaper_ref)] = row
 
     return result
@@ -148,12 +153,7 @@ def read_existing_observations(
         file_id = safe_obs_id(path.stem)
         if file_id:
             used_ids.add(file_id)
-        try:
-            obs = read_yaml_mapping(path, label="Observation")
-        except AuditFlowDataError:
-            # A hand-edited observation that no longer parses must not silently
-            # disappear from the run; validate reports it in detail.
-            continue
+        obs = read_yaml_mapping(path, label="Observation")
 
         obs_id = safe_obs_id(obs.get("observation_id")) or safe_obs_id(path.stem)
         if obs_id:
@@ -161,6 +161,8 @@ def read_existing_observations(
 
         source_workpaper = obs.get("source_workpaper")
         if source_workpaper:
+            if str(source_workpaper) in by_workpaper:
+                raise AuditFlowDataError(f"Multiple observations for {source_workpaper}: review {path}")
             by_workpaper[str(source_workpaper)] = {
                 "path": path,
                 "data": obs,
@@ -229,11 +231,50 @@ def build_observation(
     }
 
 
+def update_linked_fields(path: Path, observation: dict) -> bytes:
+    """Patch scalar metadata in place, keeping manual YAML comments and block styles."""
+    source = path.read_bytes().decode("utf-8")
+    document = yaml.compose(source, Loader=yaml.SafeLoader)
+    if not isinstance(document, yaml.MappingNode) or document.flow_style:
+        raise AuditFlowDataError(f"{path}: use a block mapping for observation metadata")
+    edits = []
+    remaining = set(GENERATED_FIELDS)
+    previous = read_yaml_mapping(path)
+    for key, node in document.value:
+        if key.value not in GENERATED_FIELDS:
+            continue
+        if key.value not in remaining:
+            raise AuditFlowDataError(f"{path}: duplicate {key.value}")
+        remaining.remove(key.value)
+        if previous.get(key.value) == observation[key.value]:
+            continue
+        start, end = node.start_mark.index, node.end_mark.index
+        value = source[start:end]
+        if (not isinstance(node, yaml.ScalarNode) or start < key.end_mark.index
+                or value.startswith("&")):
+            raise AuditFlowDataError(f"{path}: cannot safely update {key.value}")
+        newline = "\r\n" if value.endswith("\r\n") else "\n" if value.endswith("\n") else ""
+        replacement = json.dumps(observation[key.value], ensure_ascii=False)
+        edits.append((start, end, ("" if value else " ") + replacement + newline))
+    for start, end, replacement in reversed(edits):
+        source = source[:start] + replacement + source[end:]
+    if remaining:
+        newline = "\r\n" if "\r\n" in source else "\n"
+        extra = "".join(f"{key}: {json.dumps(observation[key], ensure_ascii=False)}{newline}"
+                        for key in GENERATED_FIELDS if key in remaining)
+        start = document.start_mark.index
+        source = source[:start] + extra + source[start:]
+    if load_yaml_text(source, path) != observation:
+        raise AuditFlowDataError(f"{path}: manual fields would change. Review the YAML.")
+    return source.encode("utf-8")
+
+
 def generate_observations(
     *,
     audit_project_root: Path,
     overwrite: bool,
     clean_stale: bool,
+    existing_only: bool = False,
 ) -> dict[str, Any]:
     audit_program_path = audit_project_root / "03_audit_program" / "audit_program.yml"
     workpapers_dir = audit_project_root / "05_workpapers"
@@ -248,6 +289,7 @@ def generate_observations(
 
     existing_by_workpaper, used_ids = read_existing_observations(observations_dir)
 
+    pending = {}
     created = 0
     updated = 0
     skipped_existing = 0
@@ -281,6 +323,8 @@ def generate_observations(
 
         existing = existing_by_workpaper.get(workpaper_ref)
 
+        if existing_only and not existing:
+            continue
         if existing:
             observation_id = existing["observation_id"] or safe_obs_id(existing["path"].stem)
             if not observation_id:
@@ -301,12 +345,16 @@ def generate_observations(
 
         if existing and not overwrite:
             previous = existing["data"]
+            if any(previous.get(k) and previous[k] != observation[k]
+                   for k in ("test_id", "risk_id", "control_id")):
+                raise AuditFlowDataError(f"{target_path}: source procedure changed. Review before reassignment.")
             observation = {**previous, **{key: observation[key] for key in GENERATED_FIELDS}}
             if observation == previous:
                 skipped_existing += 1
                 continue
 
-        write_yaml(target_path, observation)
+        pending[target_path] = (update_linked_fields(target_path, observation)
+                                if existing and not overwrite else observation)
 
         if existing:
             updated += 1
@@ -318,6 +366,17 @@ def generate_observations(
             stale_candidates.append(existing["path"])
 
     deleted_stale = 0
+    if clean_stale:
+        for ref, item in existing_by_workpaper.items():
+            if item["path"] in stale_candidates and not (workpapers_dir / f"{ref}.qmd").is_file():
+                raise AuditFlowDataError(f"Missing workpaper {ref}. Cannot remove {item['path'].name}.")
+    if clean_stale and missing_block:
+        raise AuditFlowDataError("Cannot clean observations with missing proposal blocks: " + ", ".join(missing_block))
+    for target_path, observation in pending.items():
+        if isinstance(observation, bytes):
+            target_path.write_bytes(observation)
+        else:
+            write_yaml(target_path, observation)
     if clean_stale:
         for path in stale_candidates:
             path.unlink(missing_ok=True)

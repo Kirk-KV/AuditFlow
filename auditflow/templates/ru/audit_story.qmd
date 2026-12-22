@@ -12,6 +12,12 @@ metadata-files:
 <!-- AUTO:ONE_PAGE_STORY START -->
 <!-- AUTO:ONE_PAGE_STORY END -->
 
+<!-- MANUAL:STORY START -->
+::: {.manual-block}
+Кратко опишите, как изменились первоначальный план и итоговый вывод.
+:::
+<!-- MANUAL:STORY END -->
+
 # Исходные предпосылки
 
 <!-- AUTO:INITIAL_ASSUMPTIONS START -->

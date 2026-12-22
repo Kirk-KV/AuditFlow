@@ -5,11 +5,9 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-import yaml
-
 from auditflow.errors import AuditFlowError
 from auditflow.template_utils import load_yaml_template, read_template
-
+from auditflow.yaml_io import read_yaml_mapping
 
 DEFAULT_LANGUAGE = "en"
 SUPPORTED_LANGUAGES = ("en", "ru")
@@ -48,9 +46,7 @@ def read_project_language(project_root: Path) -> str:
     if not settings_path.exists():
         return DEFAULT_LANGUAGE
 
-    data = yaml.safe_load(settings_path.read_text(encoding="utf-8")) or {}
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected YAML mapping in {settings_path}")
+    data = read_yaml_mapping(settings_path)
 
     value = data.get("language", DEFAULT_LANGUAGE)
     return normalize_language(value)

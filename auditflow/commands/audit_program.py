@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
-from copy import deepcopy
+import re
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 from auditflow.blocks import missing_block_names
 from auditflow.document_tables import html_table, refresh_table_document
+from auditflow.errors import AuditFlowDataError
 from auditflow.ids import build_workpaper_ref, is_safe_workpaper_ref
 from auditflow.localization import (
     load_messages,
@@ -16,16 +18,20 @@ from auditflow.localization import (
 )
 from auditflow.yaml_io import read_optional_yaml_mapping, read_yaml_mapping, write_yaml
 
-
-MANUAL_FIELDS = [
+PROGRAM_TABLE_FIELDS = (
+    "test_id",
+    "risk_id",
+    "risk_title",
+    "risk_reasoning",
+    "control_id",
+    "control_description",
+    "control_owner",
+    "design_assessment",
+    "planning_approach",
+    "test_objective",
     "test_hypothesis",
     "test_script",
-]
-
-PROGRAM_TABLE_FIELDS = (
-    "test_id", "risk_id", "risk_title", "risk_reasoning", "control_id",
-    "control_description", "control_owner", "design_assessment", "planning_approach",
-    "test_hypothesis", "test_script", "workpaper_ref",
+    "workpaper_ref",
 )
 
 
@@ -48,15 +54,6 @@ def first_non_empty(item: dict[str, Any], *keys: str, default: Any = "") -> Any:
             return value
 
     return default
-
-
-def get_risk_id(item: dict[str, Any]) -> str:
-    risk_id = first_non_empty(item, "risk_id", "risk")
-
-    if not risk_id:
-        raise ValueError(f"Item has no risk_id/risk: {item}")
-
-    return str(risk_id)
 
 
 def get_control_id(control: dict[str, Any]) -> str | None:
@@ -88,11 +85,7 @@ def get_owner(item: dict[str, Any]) -> str:
 
 
 def index_by(items: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
-    return {
-        str(item[key]): item
-        for item in items
-        if item.get(key) is not None
-    }
+    return {str(item[key]): item for item in items if item.get(key) is not None}
 
 
 def make_test_id(index: int) -> str:
@@ -121,168 +114,151 @@ def make_workpaper_ref(
     )
 
 
-def row_key(row: dict[str, Any]) -> str:
-    control_id = normalize_id(row.get("control_id"))
-    if control_id:
-        return f"control:{control_id}"
-
-    risk_id = normalize_id(row.get("risk_id"))
-    if risk_id:
-        return f"risk-without-control:{risk_id}"
-
-    raise ValueError(f"Cannot build stable row key for row: {row}")
+def _records(data: dict, field: str) -> list[dict]:
+    items = data.get(field, [])
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise AuditFlowDataError(f"{field} must be a list of mappings")
+    return items
 
 
-def merge_manual_fields(
-    new_row: dict[str, Any],
-    existing_row: dict[str, Any] | None,
-) -> dict[str, Any]:
-    if existing_row is None:
-        return new_row
-
-    merged = deepcopy(new_row)
-
-    for field in MANUAL_FIELDS:
-        existing_value = existing_row.get(field)
-        if existing_value not in (None, "", [], {}):
-            merged[field] = existing_value
-
-    return merged
-
-
-def build_control_program_row(
-    *,
-    index: int,
-    control: dict[str, Any],
-    risk: dict[str, Any],
-    existing_row: dict[str, Any] | None,
-    no_control_design: str,
-    taken_workpaper_refs: set[str],
-) -> dict[str, Any]:
-    control_id = get_control_id(control)
-    test_id = make_test_id(index)
-    workpaper_entity_id = control_id or f"{risk['id']}-NO-CONTROL"
-    default_design_assessment = ""
-
-    if not control_id:
-        default_design_assessment = no_control_design
-
-    new_row = {
-        "test_id": test_id,
-        "risk_id": risk["id"],
-        "risk_title": get_risk_title(risk),
-        "risk_reasoning": get_risk_reasoning(risk),
-        "control_id": control_id,
-        "control_description": get_description(control),
-        "control_owner": get_owner(control),
-        "design_assessment": str(first_non_empty(control, "design_assessment", default=default_design_assessment)),
-        "planning_approach": str(first_non_empty(control, "planning_approach", default="")),
-        "test_hypothesis": "",
-        "test_script": [],
-        "workpaper_ref": make_workpaper_ref(
-            workpaper_entity_id,
-            test_id,
-            taken=taken_workpaper_refs,
-            preferred=str((existing_row or {}).get("workpaper_ref") or "") or None,
-        ),
-    }
-
-    return merge_manual_fields(new_row, existing_row)
-
-
-def existing_rows_by_key(existing_program: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    existing_rows = []
-
-    if existing_program:
-        existing_rows = existing_program.get("program_rows", [])
-
-    result = {}
-
-    for row in existing_rows:
-        if not isinstance(row, dict):
-            continue
-
-        try:
-            result[row_key(row)] = row
-        except ValueError:
-            continue
-
-    return result
+def _pair(item: dict) -> tuple[str, str | None]:
+    return (
+        normalize_id(first_non_empty(item, "risk_id", "risk")) or "",
+        normalize_id(item.get("control_id")),
+    )
 
 
 def build_program_rows(
     planning_decision: dict[str, Any],
     existing_program: dict[str, Any] | None,
     messages: dict[str, Any],
+    *,
+    preserve_legacy_refs: bool = False,
 ) -> list[dict[str, Any]]:
-    included_risks = planning_decision.get("included_risks", [])
-    risks_by_id = index_by(included_risks, "id")
-    included_risk_ids = set(risks_by_id)
-    existing_by_key = existing_rows_by_key(existing_program)
-    controls_by_risk: dict[str, list[dict[str, Any]]] = {}
-    taken_workpaper_refs: set[str] = set()
-    # Reserve existing identities before new controls can claim their names.
-    preserved_refs: dict[str, str] = {}
-    for key, existing in existing_by_key.items():
-        ref = str(existing.get("workpaper_ref") or "")
-        if is_safe_workpaper_ref(ref) and ref.casefold() not in taken_workpaper_refs:
-            preserved_refs[key] = ref
-            taken_workpaper_refs.add(ref.casefold())
+    """Match explicit tests by ID, implicit ones by a unique risk/control pair."""
+    risks = {}
+    for risk in _records(planning_decision, "included_risks"):
+        rid = normalize_id(risk.get("id"))
+        if rid:
+            if rid in risks:
+                raise AuditFlowDataError(f"Duplicate included risk: {rid}")
+            risks[rid] = risk
 
-    rows = []
-    test_index = 1
+    for risk in _records(planning_decision, "excluded_risks"):
+        if normalize_id(risk.get("id")) in risks:
+            raise AuditFlowDataError(f"Risk {risk['id']} is both included and excluded")
 
-    for control in planning_decision.get("controls", []):
-        if not isinstance(control, dict):
+    controls = {}
+    for control in _records(planning_decision, "controls"):
+        rid = _pair(control)[0]
+        if rid not in risks:
             continue
-
-        risk_id = normalize_id(first_non_empty(control, "risk_id", "risk"))
-
-        if not risk_id or risk_id not in included_risk_ids:
-            continue
-
-        controls_by_risk.setdefault(risk_id, []).append(control)
-
-    for risk in included_risks:
-        if not isinstance(risk, dict):
-            continue
-
-        risk_id = normalize_id(risk.get("id"))
-
-        if not risk_id:
-            continue
-
-        controls = controls_by_risk.get(risk_id) or [
-            {
-                "risk_id": risk_id,
-                "description": "",
-                "owner": "",
-                "design_assessment": message(messages, "audit_program.no_control_design"),
-            }
-        ]
-
-        for control in controls:
-            temp_row = {
-                "control_id": get_control_id(control),
-                "risk_id": risk_id,
-            }
-            key = row_key(temp_row)
-            existing_row = existing_by_key.get(key)
-            preserved_ref = preserved_refs.pop(key, None)
-            if preserved_ref:
-                taken_workpaper_refs.remove(preserved_ref.casefold())
-            row = build_control_program_row(
-                index=test_index,
-                control=control,
-                risk=risks_by_id[risk_id],
-                existing_row=existing_row,
-                no_control_design=message(messages, "audit_program.no_control_design"),
-                taken_workpaper_refs=taken_workpaper_refs,
+        key = rid, get_control_id(control)
+        if key in controls:
+            raise AuditFlowDataError(
+                f"Duplicate control for {key}. Use recommended_tests for multiple tests."
             )
+        controls[key] = control
 
-            rows.append(row)
-            test_index += 1
+    existing = {}
+    refs = set()
+    for row in _records(existing_program or {}, "program_rows"):
+        tid = str(row.get("test_id") or "")
+        ref = str(row.get("workpaper_ref") or "")
+        if not re.fullmatch(r"T-[0-9]{3,}", tid) or tid in existing:
+            raise AuditFlowDataError(f"Invalid or duplicate test_id: {tid!r}")
+        if not is_safe_workpaper_ref(ref) or ref.casefold() in refs:
+            raise AuditFlowDataError(f"Invalid or duplicate workpaper_ref: {ref!r}")
+        existing[tid] = row
+        refs.add(ref.casefold())
 
+    recommendations = defaultdict(list)
+    explicit = set()
+    for test in _records(planning_decision, "recommended_tests"):
+        key = _pair(test)
+        if not key[0]:
+            continue  # An unassigned idea in the planning document.
+        if key[0] not in risks or (key[1] and key not in controls):
+            raise AuditFlowDataError(f"recommended_tests: unknown risk/control {key}")
+        tid = normalize_id(test.get("id"))
+        if tid:
+            if not re.fullmatch(r"T-[0-9]{3,}", tid) or tid in explicit:
+                raise AuditFlowDataError(f"Invalid or duplicate recommended test: {tid}")
+            if tid in existing and _pair(existing[tid]) != key:
+                raise AuditFlowDataError(
+                    f"{tid} already belongs to {_pair(existing[tid])}, not {key}"
+                )
+            explicit.add(tid)
+        recommendations[key].append((tid, test))
+        controls.setdefault(key, {})
+
+    reserved = set(existing) | explicit
+    next_index = max((int(tid[2:]) for tid in existing), default=0) + 1
+    used = set()
+    rows = []
+    for rid, risk in risks.items():
+        keys = [key for key in controls if key[0] == rid] or [(rid, None)]
+        for key in keys:
+            control = controls.get(key, {})
+            tests = recommendations.get(key) or [(None, {})]
+            candidates = [
+                tid for tid, row in existing.items() if tid not in explicit and _pair(row) == key
+            ]
+            if any(not tid for tid, _ in tests) and (len(tests) > 1 or len(candidates) > 1):
+                raise AuditFlowDataError(
+                    f"Ambiguous tests for {key}. Specify IDs in recommended_tests."
+                )
+            for tid, test in tests:
+                if not tid and candidates:
+                    tid = candidates[0]
+                if not tid:
+                    while make_test_id(next_index) in reserved:
+                        next_index += 1
+                    tid = make_test_id(next_index)
+                    reserved.add(tid)
+                used.add(tid)
+                old = existing.get(tid, {})
+                ref = old.get("workpaper_ref") or make_workpaper_ref(
+                    key[1] or f"{rid}-NO-CONTROL",
+                    tid,
+                    taken=refs,
+                )
+                default_design = (
+                    "" if key[1] else message(messages, "audit_program.no_control_design")
+                )
+                row = {
+                    "test_id": tid,
+                    "risk_id": rid,
+                    "risk_title": get_risk_title(risk),
+                    "risk_reasoning": get_risk_reasoning(risk),
+                    "control_id": key[1],
+                    "control_description": get_description(control),
+                    "control_owner": get_owner(control),
+                    "design_assessment": first_non_empty(
+                        control, "design_assessment", default=default_design
+                    ),
+                    "planning_approach": first_non_empty(control, "planning_approach"),
+                    "test_objective": first_non_empty(test, "test_objective", "title"),
+                    "test_hypothesis": "",
+                    "test_script": [],
+                    "workpaper_ref": ref,
+                }
+                # Keep auditor-owned extensions and refinements. Evidence belongs in workpapers.
+                for field, value in old.items():
+                    if preserve_legacy_refs or field not in {
+                        "analysis_refs",
+                        "output_refs",
+                        "evidence_refs",
+                    }:
+                        row[field] = value
+                rows.append(row)
+
+    removed = sorted(set(existing) - used)
+    if removed:
+        raise AuditFlowDataError(
+            f"Unmatched existing procedures: {', '.join(removed)}. "
+            "Review planning and program IDs before removing or reassigning procedures."
+        )
     return rows
 
 
@@ -292,7 +268,7 @@ def build_planning_warnings(
 ) -> dict[str, Any]:
     included_risks = planning_decision.get("included_risks", [])
     risks_by_id = index_by(included_risks, "id")
-    included_risk_ids = set(risks_by_id)
+    included_risk_ids = {rid for rid in risks_by_id if rid.strip()}
     risk_ids_with_controls: set[str] = set()
 
     for control in planning_decision.get("controls", []):
@@ -326,21 +302,30 @@ def build_audit_program(
     planning_decision: dict[str, Any],
     existing_program: dict[str, Any] | None,
     messages: dict[str, Any] | None = None,
+    *,
+    preserve_legacy_refs: bool = False,
 ) -> dict[str, Any]:
     messages = messages or load_messages("en")
+    previous = existing_program or {}
+    rows = build_program_rows(
+        planning_decision, existing_program, messages, preserve_legacy_refs=preserve_legacy_refs
+    )
+    metadata = previous.get("program", {})
+    if not isinstance(metadata, dict):
+        raise AuditFlowDataError("audit_program.yml: program must be a mapping")
+    if len(rows) != len(previous.get("program_rows", [])):
+        metadata = {**metadata, "status": "draft"}
     return {
+        **previous,
         "program": {
             "status": "draft",
             "source": {
                 "planning_decision": "01_planning/planning_decision.yml",
             },
             "note": message(messages, "audit_program.note"),
+            **metadata,
         },
-        "program_rows": build_program_rows(
-            planning_decision=planning_decision,
-            existing_program=existing_program,
-            messages=messages,
-        ),
+        "program_rows": rows,
         "planning_warnings": build_planning_warnings(planning_decision, messages),
     }
 
@@ -348,7 +333,6 @@ def build_audit_program(
 def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[str, Any]:
     planning_decision_path = project_root / "01_planning" / "planning_decision.yml"
     audit_program_path = project_root / "03_audit_program" / "audit_program.yml"
-    document_path = audit_program_path.with_suffix(".qmd")
     language = read_project_language(project_root)
     messages = load_messages(language)
 
@@ -365,8 +349,32 @@ def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[st
         planning_decision=planning_decision,
         existing_program=existing_program,
         messages=messages,
+        preserve_legacy_refs=True,
     )
 
+    if not overwrite:
+        previous_refs = {
+            r["workpaper_ref"] for r in (existing_program or {}).get("program_rows", [])
+        }
+        for row in audit_program["program_rows"]:
+            ref = row["workpaper_ref"]
+            if (
+                ref not in previous_refs
+                and (project_root / "05_workpapers" / f"{ref}.qmd").exists()
+            ):
+                raise AuditFlowDataError(
+                    f"Unlinked workpaper {ref} already exists. Review before reuse."
+                )
+    if audit_program != existing_program:
+        write_yaml(audit_program_path, audit_program)
+    return render_program(project_root, audit_program, bool(existing_program))
+
+
+def render_program(project_root: Path, audit_program: dict, preserved: bool = True) -> dict:
+    audit_program_path = project_root / "03_audit_program/audit_program.yml"
+    document_path = audit_program_path.with_suffix(".qmd")
+    language = read_project_language(project_root)
+    messages = load_messages(language)
     if document_path.exists():
         content = document_path.read_bytes().decode("utf-8")
     else:
@@ -386,7 +394,6 @@ def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[st
         [[row.get(field) for field in PROGRAM_TABLE_FIELDS] for row in rows],
         message(messages, "planning.approach.empty"),
     )
-    write_yaml(audit_program_path, audit_program)
     refresh_table_document(document_path, content, "AUDIT_PROGRAM", table)
 
     return {
@@ -394,5 +401,5 @@ def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[st
         "document_path": str(document_path),
         "missing_blocks": missing_block_names(content, ("AUDIT_PROGRAM",)),
         "rows": len(audit_program["program_rows"]),
-        "manual_fields_preserved": bool(existing_program and not overwrite),
+        "manual_fields_preserved": preserved,
     }

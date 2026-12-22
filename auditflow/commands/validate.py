@@ -14,11 +14,13 @@ from auditflow.blocks import (
     REPORT_BLOCK_NAMES,
     missing_block_names,
     observations_digest,
+    replace_auto_blocks,
     stamped_observations_digest,
 )
 from auditflow.commands.evidence import EvidenceManifestError, load_evidence_manifest
+from auditflow.errors import AuditFlowError
 from auditflow.ids import is_safe_workpaper_ref
-
+from auditflow.scope import scope_history
 
 REQUIRED_ADMIN_FILES = [
     "stakeholders.yml",
@@ -60,7 +62,7 @@ def load_yaml(path: Path, result: ValidationResult) -> Any:
     try:
         with path.open("r", encoding="utf-8") as file:
             return yaml.safe_load(file) or {}
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, OSError, UnicodeError) as exc:
         result.error(f"Invalid YAML in {path}: {exc}")
         return {}
 
@@ -72,7 +74,7 @@ def load_yaml_if_exists(path: Path, result: ValidationResult) -> Any:
     try:
         with path.open("r", encoding="utf-8") as file:
             return yaml.safe_load(file) or {}
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, OSError, UnicodeError) as exc:
         result.error(f"Invalid YAML in {path}: {exc}")
         return {}
 
@@ -80,7 +82,7 @@ def load_yaml_if_exists(path: Path, result: ValidationResult) -> Any:
 def load_qmd_front_matter(path: Path, result: ValidationResult) -> dict[str, Any]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         result.error(f"Could not read {path}: {exc}")
         return {}
 
@@ -97,7 +99,7 @@ def load_qmd_front_matter(path: Path, result: ValidationResult) -> dict[str, Any
 
     try:
         metadata = yaml.safe_load("\n".join(lines[1:closing_index])) or {}
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, OSError, UnicodeError) as exc:
         result.error(f"Invalid QMD front matter in {path}: {exc}")
         return {}
 
@@ -208,6 +210,7 @@ def validate_workpaper_evidence_links(
     project_root: Path,
     workpaper_path: Path,
     result: ValidationResult,
+    evidence_project: Path | None = None,
 ) -> list[str] | None:
     try:
         from markdown_it import MarkdownIt
@@ -263,6 +266,8 @@ def validate_workpaper_evidence_links(
         seen_paths.add(resolved)
         evidence_targets.append(target)
 
+        if evidence_project:
+            resolved = evidence_project / "04_evidence" / resolved.relative_to(evidence_root)
         if not resolved.is_file():
             result.error(
                 f"{workpaper_path}: linked evidence file does not exist or is not a file: "
@@ -278,6 +283,8 @@ def validate_audit_program(
     *,
     strict: bool = False,
     included_risk_ids: set[str] | None = None,
+    evidence_project: Path | None = None,
+    fieldwork: bool = False,
 ) -> list[dict[str, Any]]:
     audit_program_path = project_root / "03_audit_program" / "audit_program.yml"
     if not audit_program_path.exists():
@@ -293,6 +300,8 @@ def validate_audit_program(
     data = load_yaml_if_exists(audit_program_path, result)
     rows = data.get("program_rows", []) if isinstance(data, dict) else []
 
+    if strict and rows == []:
+        result.warning("03_audit_program/audit_program.yml: no procedures")
     if strict and isinstance(data, dict):
         program = data.get("program", {})
         if isinstance(program, dict) and str(program.get("status") or "").lower() == "draft":
@@ -334,7 +343,7 @@ def validate_audit_program(
                 "cannot be used as a file name. Run 'auditflow create audit-program' "
                 "to regenerate valid references."
             )
-        elif workpaper_ref:
+        elif workpaper_ref and not fieldwork:
             workpaper_path = project_root / "05_workpapers" / f"{workpaper_ref}.qmd"
             if not workpaper_path.exists():
                 result.warning(
@@ -365,6 +374,7 @@ def validate_audit_program(
                     project_root,
                     workpaper_path,
                     result,
+                    evidence_project,
                 )
                 if evidence_links == []:
                     result.warning(
@@ -563,7 +573,7 @@ def validate_planning_decision(
         result.error(f"{planning_path}: planning decision must be a YAML mapping")
         return None
 
-    for field_name in ("included_risks", "excluded_risks", "controls"):
+    for field_name in ("included_risks", "excluded_risks", "controls", "recommended_tests", "pending_risks"):
         items = data.get(field_name, [])
         if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
             result.error(f"{planning_path}: {field_name} must be a list of mappings")
@@ -572,6 +582,10 @@ def validate_planning_decision(
     included_ids = collect_ids(data.get("included_risks"), "id")
     excluded_ids = collect_ids(data.get("excluded_risks"), "id")
 
+    for group in ("included_risks", "excluded_risks"):
+        ids = [str(row["id"]) for row in data.get(group, []) if row.get("id")]
+        for rid in sorted(duplicate_values(ids)):
+            result.error(f"{planning_path}: duplicate risk {rid} in {group}")
     if declared_risk_ids:
         for risk_id in sorted((included_ids | excluded_ids) - declared_risk_ids):
             result.warning(
@@ -636,6 +650,22 @@ def validate_generated_document(
             "content is missing from the document"
         )
 
+    if not result.errors:
+        from auditflow.commands import archive, report
+
+        try:
+            generator = report if expected_blocks == REPORT_BLOCK_NAMES else archive
+            blocks = generator.build_blocks(project_root)
+            # Ignore the file inventory here: a reviewer may not have raw evidence.
+            blocks.pop("EVIDENCE_MAP", None)
+            changed = [key for key, body in blocks.items()
+                       if replace_auto_blocks(content, {key: body}, keep_unknown=True) != content]
+            if changed:
+                result.warning(f"{relative_path}: outdated AUTO sections: {', '.join(changed)}. "
+                               "Run auditflow refresh.")
+        except (AuditFlowError, AttributeError, TypeError, ValueError, OSError) as exc:
+            result.error(f"{relative_path}: cannot compare generated sections: {exc}")
+
     stamped = stamped_observations_digest(content)
     if not stamped:
         result.warning(
@@ -659,9 +689,15 @@ def validate_evidence_manifest(project_root: Path, result: ValidationResult) -> 
         result.error(f"Invalid evidence manifest: {exc}")
 
 
-def validate_project(project_root: Path, *, strict: bool = False) -> ValidationResult:
+def validate_project(project_root: Path, *, strict: bool = False,
+                     evidence_project: Path | None = None, target: str = "archive") -> ValidationResult:
     result = ValidationResult()
-    validate_required_structure(project_root, result)
+    validate_required_structure(evidence_project or project_root, result)
+    try:
+        if target != "fieldwork":
+            scope_history(project_root)
+    except AuditFlowError as exc:
+        result.error(str(exc))
     load_yaml(project_root / "initial_data.yml", result)
     for file_name in REQUIRED_ADMIN_FILES:
         load_yaml(project_root / "00_admin" / file_name, result)
@@ -679,15 +715,21 @@ def validate_project(project_root: Path, *, strict: bool = False) -> ValidationR
         result,
         strict=strict,
         included_risk_ids=included_risk_ids,
+        evidence_project=evidence_project,
+        fieldwork=target == "fieldwork",
     )
+    if target == "fieldwork":
+        return result
     validate_observations(project_root, program_rows, result, strict=strict)
-    validate_evidence_manifest(project_root, result)
+    validate_evidence_manifest(evidence_project or project_root, result)
     validate_generated_document(
         project_root,
         "07_reporting/report.qmd",
         REPORT_BLOCK_NAMES,
         result,
     )
+    if target == "report":
+        return result
     validate_generated_document(
         project_root,
         "09_archive/audit_story.qmd",

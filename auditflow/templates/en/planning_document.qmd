@@ -6,12 +6,14 @@ execute:
   echo: true
 ---
 
+<!-- AUTO:PROJECT_FACTS START -->
 **Audit ID:** $audit_id  
 **Company:** $company  
 **Audit period:** $period_from — $period_to  
 **Sponsor:** $sponsor_name  
 **Engagement lead:** $engagement_lead  
-**Reviewer:** $reviewer  
+**Reviewer:** $reviewer
+<!-- AUTO:PROJECT_FACTS END -->
 
 ---
 
@@ -34,6 +36,7 @@ Include here anything that is valuable to understanding of the audit area:
 
 **Objectives, risks and scope from the annual plan:**
 
+<!-- AUTO:INITIAL_CONTEXT START -->
 $objectives_block
 
 $risks_block
@@ -41,6 +44,7 @@ $risks_block
 $scope_block
 
 $notes_block
+<!-- AUTO:INITIAL_CONTEXT END -->
 
 ### EDA 
 Use this block to describe information/ data gained from the pre-planning stage.
@@ -117,23 +121,16 @@ State the planning conclusion from this section.
 
 ## 7. Scope
 
-In scope:
-
-xxxx
-
-xxxx
-
-Out of scope:
-
-xxxx
-
-xxxx
+<!-- AUTO:PLANNED_SCOPE START -->
+<!-- AUTO:PLANNED_SCOPE END -->
 
 ---
 
 ## 8. Proposed audit approach
 
 Update `planning_decision.yml` based on the analysis above, then rerun `auditflow create planning`.
+
+Move each proposed risk from `pending_risks` (if present) to `included_risks` or `excluded_risks`. Refine its wording and explain the decision.
 
 <!-- AUTO:PLANNING_APPROACH START -->
 <!-- AUTO:PLANNING_APPROACH END -->

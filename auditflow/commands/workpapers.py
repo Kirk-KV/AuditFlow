@@ -52,6 +52,10 @@ def sync_workpaper_title(path: Path, title: str) -> bool:
         return False
     if not isinstance(metadata, dict) or not isinstance(document, yaml.MappingNode):
         return False
+    audit = metadata.get("auditflow", {})
+    previous = audit.get("generated_title") if isinstance(audit, dict) else None
+    if previous is not None and previous != metadata.get("title"):
+        return False  # The auditor has chosen a custom title.
     if metadata.get("title") == title:
         return False
     titles = [value for key, value in document.value
@@ -73,7 +77,15 @@ def sync_workpaper_title(path: Path, title: str) -> bool:
         return False
     line_ending = "\r\n" if old_value.endswith("\r\n") else "\n" if old_value.endswith("\n") else ""
     replacement = json.dumps(title, ensure_ascii=False) + line_ending
-    path.write_bytes((content[:start] + replacement + content[end:]).encode("utf-8"))
+    content = content[:start] + replacement + content[end:]
+    if previous is not None:
+        pattern = r"(?m)^(  generated_title: )[^\r\n]*"
+        updated_header = FRONT_MATTER.match(content)
+        if not updated_header or not re.search(pattern, updated_header[1]):
+            return False
+        content = re.sub(pattern, lambda m: m[1] + json.dumps(title, ensure_ascii=False),
+                         content, count=1)
+    path.write_bytes(content.encode("utf-8"))
     return True
 
 
@@ -98,7 +110,7 @@ def build_workpaper_qmd(
     )
 
 
-def generate_workpapers(project_root: Path, overwrite: bool = False) -> dict[str, Any]:
+def generate_workpapers(project_root: Path, overwrite: bool = False, *, existing_only: bool = False) -> dict[str, Any]:
     audit_program_path = project_root / "03_audit_program" / "audit_program.yml"
     workpapers_dir = project_root / "05_workpapers"
     workpapers_dir.mkdir(parents=True, exist_ok=True)
@@ -153,6 +165,9 @@ def generate_workpapers(project_root: Path, overwrite: bool = False) -> dict[str
     for row, workpaper_ref in validated_rows:
         target = workpapers_dir / f"{workpaper_ref}.qmd"
 
+        if existing_only and (not target.exists() or b"  generated_title:" not in target.read_bytes()):
+            skipped += 1
+            continue
         if target.exists() and not overwrite:
             if sync_workpaper_title(target, workpaper_title(row, default_title)):
                 updated += 1

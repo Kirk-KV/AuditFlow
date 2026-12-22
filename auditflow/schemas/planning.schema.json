@@ -1,0 +1,121 @@
+{
+  "title": "AuditFlow planning decision",
+  "type": "object",
+  "properties": {
+    "overall_conclusion": {
+      "type": "string"
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "in_scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "out_of_scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rationale": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pending_risks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/risk"
+      }
+    },
+    "included_risks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/risk"
+      }
+    },
+    "excluded_risks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/risk"
+      }
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/control"
+      }
+    },
+    "recommended_tests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/test"
+      }
+    }
+  },
+  "definitions": {
+    "risk": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "reasoning": {
+          "type": "string"
+        }
+      }
+    },
+    "control": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "risk_id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "design_assessment": {
+          "type": "string"
+        },
+        "planning_approach": {
+          "type": "string"
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "risk_id": {
+          "type": "string"
+        },
+        "control_id": {
+          "type": "string"
+        },
+        "test_objective": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
