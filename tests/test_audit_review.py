@@ -251,3 +251,20 @@ def test_library_keeps_comments_and_localizes_drafts(audit):
     apply_procedure(audit, "T-001", "approval-timing", None, False)
     assert "# manual note" in path.read_text(encoding="utf-8")
     assert "согласование" in read_yaml_mapping(path)["program_rows"][0]["test_objective"]
+
+def test_excel_preserves_existing_workbook_on_failed_replace(audit, monkeypatch):
+    path = export_excel(audit)
+    before = path.read_bytes()
+
+    def locked(*args):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(type(path), "replace", locked)
+    with pytest.raises(AuditFlowFileError, match="locked"):
+        export_excel(audit, overwrite=True)
+    assert path.read_bytes() == before
+    monkeypatch.setattr("auditflow.commands.excel.copyfileobj", locked)
+    other = path.with_name("new.xlsx")
+    with pytest.raises(AuditFlowFileError, match="locked"):
+        export_excel(audit, other)
+    assert not other.exists()

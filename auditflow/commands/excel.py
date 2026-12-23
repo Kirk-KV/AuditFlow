@@ -1,7 +1,7 @@
 """One-way export of current audit records."""
 
-import os
 from pathlib import Path
+from shutil import copyfileobj
 from tempfile import NamedTemporaryFile
 
 from auditflow.commands.audit_program import PROGRAM_TABLE_FIELDS
@@ -111,7 +111,15 @@ def export_excel(root: Path, output: Path | None = None, *, overwrite: bool = Fa
             if overwrite:
                 temp.replace(output)
             else:
-                os.link(temp, output)
+                # Exclusive creation also works on volumes without hard links.
+                with temp.open("rb") as source:
+                    target = output.open("xb")
+                    try:
+                        with target:
+                            copyfileobj(source, target)
+                    except OSError:
+                        output.unlink(missing_ok=True)
+                        raise
         finally:
             temp.unlink(missing_ok=True)
     except OSError as exc:
