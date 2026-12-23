@@ -31,6 +31,12 @@
       "minLength": 1,
       "examples": ["draft", "validated", "closed"]
     },
+    "supporting_workpapers": {
+      "type": "array",
+      "description": "Additional working papers that support the same finding.",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^WP-[A-Za-z0-9_-]+$"}
+    },
     "source_workpaper": {
       "type": "string",
       "pattern": "^WP-[A-Za-z0-9_-]+$",

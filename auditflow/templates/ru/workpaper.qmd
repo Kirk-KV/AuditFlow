@@ -3,6 +3,7 @@ title: $title
 metadata-files:
   - ../styles/quarto-html.yml
 auditflow:
+  generated_title: $title
   workpaper_ref: "$workpaper_ref"
 ---
 
@@ -52,6 +53,7 @@ def render_metadata_card(row: dict) -> str:
     fields = [
         ("Рабочий документ", row.get("workpaper_ref", "")),
         ("ID теста", row.get("test_id", "")),
+        ("Цель теста", row.get("test_objective", "")),
         ("Риск", f'{text_value(row.get("risk_id", ""))} — {text_value(row.get("risk_title", ""))}'),
         ("Контроль / пробел", control_or_gap),
         ("Владелец", row.get("control_owner", "")),

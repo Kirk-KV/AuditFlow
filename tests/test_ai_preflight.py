@@ -59,6 +59,7 @@ class AIContextTests(unittest.TestCase):
         (root / "03_audit_program" / "audit_program.yml").write_text(
             yaml.safe_dump(
                 {
+                    "planning_baseline": {"T-001": {"risk_title": "OLD_RISK_MARKER"}},
                     "program_rows": [
                         {
                             "test_id": "T-001",
@@ -225,6 +226,7 @@ proposed_observation:
             resolve_ai_config(root, environ={}),
         )
 
+        self.assertNotIn("OLD_RISK_MARKER", serialized)
         self.assertNotIn("SECRET_SCRIPT_MARKER", serialized)
         self.assertNotIn("test_script", serialized)
         self.assertEqual(report.decision, "allowed")

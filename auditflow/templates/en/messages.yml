@@ -35,7 +35,7 @@ planning:
 
 audit_program:
   document_title: Audit program
-  table_headers: [Test ID, Risk ID, Risk, Rationale, Control ID, Description, Owner, Design assessment, Planned approach, Test hypothesis, Test procedure, Workpaper]
+  table_headers: [Test ID, Risk ID, Risk, Rationale, Control ID, Description, Owner, Design assessment, Planned approach, Test objective, Test hypothesis, Test procedure, Workpaper]
   no_control_design: No control is identified in planning_decision.yml.
   no_control_warning: No valid control id is identified for this included risk in planning_decision.yml.
   note: >-
@@ -79,6 +79,9 @@ report:
   no_team: No audit team documented.
 
 archive:
+  scope_original: Initial scope
+  scope_planned: Planned scope
+  scope_actual: Actual scope
   internal_audit: Internal Audit
   no_data: _No data available._
   company: Company

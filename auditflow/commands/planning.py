@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from auditflow.blocks import missing_block_names
+from auditflow.blocks import AUTO_BLOCK_RE, missing_block_names, replace_auto_blocks
 from auditflow.commands.audit_program import (
     first_non_empty,
     get_description,
@@ -12,7 +12,13 @@ from auditflow.commands.audit_program import (
     get_risk_title,
 )
 from auditflow.document_tables import html_table, html_text, mapping_rows, refresh_table_document
-from auditflow.localization import message, project_messages, read_project_language, render_localized_template
+from auditflow.localization import (
+    message,
+    project_messages,
+    read_project_language,
+    render_localized_template,
+)
+from auditflow.scope import scope_history
 from auditflow.template_utils import load_yaml_template
 from auditflow.yaml_io import (
     read_optional_yaml_mapping,
@@ -201,6 +207,8 @@ def create_planning_files(project_root: Path, overwrite: bool = False) -> dict[s
     initial_data = read_optional_yaml_mapping(project_root / "initial_data.yml")
     stakeholders = read_optional_yaml_mapping(project_root / "00_admin" / "stakeholders.yml")
     team = read_optional_yaml_mapping(project_root / "00_admin" / "team.yml")
+    people = get_nested_dict(team, "team") or team
+    review = get_nested_dict(team, "review") or team
     language = read_project_language(project_root)
     messages = project_messages(project_root)
 
@@ -218,8 +226,8 @@ def create_planning_files(project_root: Path, overwrite: bool = False) -> dict[s
         "period_from": get_nested(initial_data, "period", "from"),
         "period_to": get_nested(initial_data, "period", "to"),
         "sponsor_name": first_person_name(stakeholders.get("sponsor")),
-        "engagement_lead": first_person_name(team.get("engagement_lead")),
-        "reviewer": first_person_name(team.get("reviewer")),
+        "engagement_lead": first_person_name(people.get("engagement_lead")),
+        "reviewer": first_person_name(review.get("reviewer")),
         "annual_plan_context": build_annual_plan_context(initial_data, messages),
         "objectives_block": build_objectives_block(initial_data, messages),
         "risks_block": build_risks_block(initial_data, messages),
@@ -230,21 +238,41 @@ def create_planning_files(project_root: Path, overwrite: bool = False) -> dict[s
     planning_document = planning_dir / "planning_document.qmd"
     planning_decision = planning_dir / "planning_decision.yml"
     decision_template = load_yaml_template("planning_decision.yml")
+    # Suggest initial risks without implicitly accepting them into the program.
+    candidates = [
+        {"id": row["id"], "title": get_risk_title(row), "rationale": get_risk_reasoning(row)}
+        for row in mapping_rows(initial_data.get("risks"))
+        if row.get("id") and get_risk_title(row).strip()
+    ]
+    if candidates:
+        decision_template["pending_risks"] = candidates
+        decision_template["included_risks"] = []
+        decision_template["excluded_risks"] = []
+    if initial_data.get("scope"):
+        decision_template["scope"] = initial_data["scope"]
     if write_yaml_if_missing(planning_decision, decision_template, overwrite=overwrite):
         created.append(str(planning_decision.relative_to(project_root)))
     else:
         kept.append(str(planning_decision.relative_to(project_root)))
 
     decision = read_optional_yaml_mapping(planning_decision)
+    template = render_localized_template("planning_document.qmd", context, language)
     new_document = overwrite or not planning_document.exists()
     if new_document:
-        content = render_localized_template("planning_document.qmd", context, language)
+        content = template
     else:
         content = planning_document.read_bytes().decode("utf-8")
         if content.rstrip().endswith(message(messages, "planning.approach.legacy_footer")):
             approach_heading = message(messages, "planning.approach.heading")
             content += f"\n\n{approach_heading}\n\n"
             content += "<!-- AUTO:PLANNING_APPROACH START -->\n<!-- AUTO:PLANNING_APPROACH END -->\n"
+    sections = {
+        match["name"]: match[0].split("-->", 1)[1].rsplit("<!--", 1)[0]
+        for match in AUTO_BLOCK_RE.finditer(template)
+        if match["name"] in ("INITIAL_CONTEXT", "PROJECT_FACTS")
+    }
+    sections["PLANNED_SCOPE"] = build_scope_block({"scope": scope_history(project_root)[1]}, messages)
+    content = replace_auto_blocks(content, sections, keep_unknown=True)
     changed = refresh_table_document(
         planning_document, content, "PLANNING_APPROACH", planning_approach_table(decision, messages),
     )

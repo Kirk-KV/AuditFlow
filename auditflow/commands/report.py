@@ -24,6 +24,8 @@ from auditflow.localization import (
     read_project_language,
     translated_term,
 )
+from auditflow.commands.observations import sources
+from auditflow.scope import ACTUAL_SCOPE, scope_history
 from auditflow.yaml_io import read_optional_yaml_mapping
 
 
@@ -145,7 +147,7 @@ def _apply_report_front_matter(
         report_format["html"] = html_format
 
     html_format.setdefault("smooth-scroll", True)
-    html_format["css"] = "../styles/report.css"
+    html_format.setdefault("css", "../styles/report.css")
 
     if generated_from:
         stamp_observations_digest(front_matter, generated_from)
@@ -242,8 +244,7 @@ def build_audit_facts(project_root: Path) -> str:
     messages = project_messages(project_root)
     not_documented = message(messages, "report.not_documented")
     objectives = initial.get("objectives", [])
-    scope = initial.get("scope", {})
-    scope = scope if isinstance(scope, dict) else {}
+    scope = scope_history(project_root)[2]
 
     objective_items = []
     if isinstance(objectives, list):
@@ -373,7 +374,7 @@ def build_detailed_observations(project_root: Path) -> str:
 <strong>ID:</strong> {esc(obs_id)} ·
 <strong>{esc(message(messages, "report.status"))}:</strong> {esc(translated_term(messages, "status", obs.get("status")))} ·
 <strong>{esc(message(messages, "report.risk"))}:</strong> {esc(text(obs.get("risk_id")))} — {esc(text(obs.get("risk_title")))} ·
-<strong>{esc(message(messages, "report.workpaper"))}:</strong> {esc(text(obs.get("source_workpaper")))}
+<strong>{esc(message(messages, "report.workpaper"))}:</strong> {esc(", ".join(sources(obs)))}
 </div>
 <h4>{esc(message(messages, "report.criteria"))}</h4>
 {narrative(obs.get("criteria"))}
@@ -486,19 +487,21 @@ def update_report_qmd(project_root: Path, reset_report: bool = False) -> ReportU
     reporting_dir.mkdir(parents=True, exist_ok=True)
     report_path = reporting_dir / "report.qmd"
 
-    if reset_report or not report_path.exists():
-        report_path.write_text(
-            read_localized_template("report.qmd", read_project_language(project_root)),
-            encoding="utf-8",
-        )
-
-    content = report_path.read_text(encoding="utf-8")
+    content = (read_localized_template("report.qmd", read_project_language(project_root))
+               if reset_report or not report_path.exists() else report_path.read_text(encoding="utf-8"))
     missing = missing_block_names(content, REPORT_BLOCK_NAMES)
     content = ensure_report_css_reference(
         content,
         generated_from=observations_digest(project_root),
     )
-    content = replace_auto_blocks(content, build_blocks(project_root))
+    content = replace_auto_blocks(content, build_blocks(project_root), keep_unknown=True)
     report_path.write_text(content, encoding="utf-8")
+    scope_path = project_root / ACTUAL_SCOPE
+    if not scope_path.exists():
+        note = ("# null наследует решение планирования. [] очищает список. Укажите причину изменения."
+                if read_project_language(project_root) == "ru" else
+                "# null inherits from planning. [] clears a list. Explain changes in rationale.")
+        scope_path.write_text(note + "\nin_scope: null\nout_of_scope: null\nrationale: null\n",
+                              encoding="utf-8")
 
     return ReportUpdate(path=report_path, missing_blocks=missing)

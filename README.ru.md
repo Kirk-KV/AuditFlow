@@ -30,6 +30,16 @@ YAML-ключи, идентификаторы, статусы, имена кат
 
 > Более полные/ подробные описания - в английских версиях документов. Если что-то осталось неясным - посмотрите туда, или пишите в discussions на github.
 
+Для первого запуска доступны `auditflow doctor` и `auditflow init --interactive --language ru`.
+В проекте выполните `auditflow status --details`, затем `auditflow refresh --dry-run`.
+После `auditflow refresh` откройте обзор командой `quarto preview audit_overview.qmd`.
+Перед выпуском отчёта используйте `auditflow check --for report`.
+[Подробнее о командах, периметре и задачах VS Code](docs/ru/vscode_cli.md).
+
+Команда `auditflow review` показывает покрытие рисков, а `auditflow evidence impact` помогает
+проверить последствия замены доказательств. В [руководстве](docs/ru/vscode_cli.md#ревью-и-повторная-проверка)
+есть примеры работы с запросами, несколькими источниками, Excel и повторной проверкой.
+
 ## Как устроена работа
 
 ```text

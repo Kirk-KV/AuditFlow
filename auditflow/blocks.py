@@ -101,7 +101,10 @@ def update_front_matter(
     if not isinstance(front_matter, dict):
         return content
 
+    before = yaml.safe_dump(front_matter)
     update(front_matter)
+    if yaml.safe_dump(front_matter) == before:
+        return content
 
     body = content[match.end() :]
     rendered = yaml.safe_dump(

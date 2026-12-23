@@ -77,6 +77,10 @@
           "planning_approach": {
             "type": "string"
           },
+          "test_objective": {
+            "type": "string",
+            "description": "Initial objective from planning. Refine in the program."
+          },
           "test_hypothesis": {
             "type": "string"
           },

@@ -7,7 +7,7 @@
 ```powershell
 auditflow init "C:/Audits/2026-001_procurement" --language ru
 cd "C:/Audits/2026-001_procurement"
-auditflow status
+auditflow status --details
 ```
 
 Язык записывается в `00_admin/settings.yml`. Не меняйте его после начала аудита без необходимости: уже созданные документы автоматически не переводятся.
@@ -32,6 +32,8 @@ quarto preview 01_planning/planning_document.qmd
 ```
 
 Дополните `planning_document.qmd`, затем вручную зафиксируйте решение в `01_planning/planning_decision.yml`. Включайте в периметр только те риски, для которых понятно, почему они существенны и каким способом будут проверяться.
+
+При первом создании решения перенесите риски из `pending_risks` в `included_risks` или `excluded_risks`. Затем выполните `auditflow refresh` для обновления документа.
 
 ## 4. Программа аудита
 
@@ -69,11 +71,18 @@ proposed_observation:
 
 ```powershell
 auditflow create observations
+```
+
+Дополните файлы `06_observations/OBS-*.yml`: условие, критерий, причину, последствие, рекомендацию и план мероприятий. После этого создайте отчёт и проверьте автоматические и ручные разделы.
+
+```powershell
 auditflow create report
 quarto preview 07_reporting/report.qmd
 ```
 
-Дополните файлы `06_observations/OBS-*.yml`: условие, критерий, причину, последствие, рекомендацию и план мероприятий. После этого проверьте автосформированные и ручные блоки отчета.
+Если объём проверки изменился, уточните фактический периметр в `07_reporting/actual_scope.yml`.
+После правок выполните `auditflow refresh --dry-run`, затем `auditflow refresh` и
+`auditflow check --for report`. Подробнее в [справочнике](vscode_cli.md).
 
 ## 7. Обратная связь и архив
 

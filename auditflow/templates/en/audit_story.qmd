@@ -12,6 +12,12 @@ metadata-files:
 <!-- AUTO:ONE_PAGE_STORY START -->
 <!-- AUTO:ONE_PAGE_STORY END -->
 
+<!-- MANUAL:STORY START -->
+::: {.manual-block}
+Add a short narrative explaining what changed from initial plan to final conclusion.
+:::
+<!-- MANUAL:STORY END -->
+
 # What we started with
 
 <!-- AUTO:INITIAL_ASSUMPTIONS START -->

@@ -2,15 +2,155 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "AuditFlow: questions",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["questions"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: review",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["review"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: evidence impact",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["evidence","impact"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: export excel",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["export","excel"],
+      "problemMatcher": []
+    },
+    {
       "label": "AuditFlow: status",
-      "type": "shell",
-      "command": "auditflow status",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["status","--details"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: overview",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["overview"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: preview overview",
+      "type": "process",
+      "command": "quarto",
+      "args": ["preview","audit_overview.qmd"],
+      "dependsOn": "AuditFlow: overview",
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: preview changes",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["refresh","--dry-run"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: refresh",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["refresh"],
       "problemMatcher": []
     },
     {
       "label": "AuditFlow: validate",
-      "type": "shell",
-      "command": "auditflow validate",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["validate","--strict","--vscode"],
+      "problemMatcher": {
+        "owner": "auditflow",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.+):(\\d+):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    },
+    {
+      "label": "AuditFlow: check evidence",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["evidence","status"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: check report",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["check","--for","report"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: preview current document",
+      "type": "process",
+      "command": "quarto",
+      "args": ["preview","${file}"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: doctor",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["doctor"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: create planning",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["create","planning"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: create audit-program",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["create","audit-program"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: create workpapers",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["create","workpapers"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: create observations",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["create","observations"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: create report",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["create","report"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: create archive",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["create","archive"],
       "problemMatcher": []
     }
   ]

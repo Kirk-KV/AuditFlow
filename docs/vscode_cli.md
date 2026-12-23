@@ -4,6 +4,47 @@ AuditFlow uses VSCode as a practical audit workspace and the CLI as the command 
 
 The command set is intentionally small. Commands should create or refresh artifacts; they should not replace audit judgment.
 
+## Everyday use
+
+Run `auditflow doctor` to check the local tools, then `auditflow init --interactive` for a guided start.
+New projects include local YAML schemas and tasks under **Tasks → Run Task → AuditFlow**.
+The validate task sends diagnostics to Problems. Existing projects can add missing files with
+`auditflow init .`. Merge any custom settings and tasks with the new templates separately.
+
+```bash
+auditflow status --details
+auditflow refresh --dry-run
+auditflow refresh
+quarto preview audit_overview.qmd
+auditflow check --for fieldwork
+auditflow check --for report
+auditflow check --for archive
+```
+
+Use `auditflow overview` to rebuild just the linked overview. Its contents are generated.
+Conclusion counts reflect edits to the template. Audits without findings need no placeholder
+observations. The detailed status and overview compare evidence if a manifest exists.
+The fieldwork check covers planning and the program. Report checks include workpapers,
+proposals, observations, evidence, unfilled sections, draft notices and stale data.
+Archive checks include the audit story. Errors return exit code 1. Add `--strict` to fail on warnings.
+
+Refresh updates planning tables, the program view, tracked workpaper titles, existing observation
+links, report and archive sections and the overview. It leaves the program YAML, new procedures,
+workpaper bodies, new observations, timeline and evidence baseline to explicit commands.
+Preview changes with `--dry-run` on init, refresh, create, feedback, timeline refresh and evidence
+refresh. Previews of individual generators exclude administrative timeline events.
+
+Move first-run suggestions from `pending_risks` to `included_risks` or `excluded_risks`.
+Each recommended test can supply an ID, a risk, an optional control and a test objective.
+For multiple tests of the same risk and control, supply distinct IDs such as `T-001` and `T-002`.
+The program keeps existing IDs, references and refinements. Ambiguous assignments and unmatched
+old procedures require reconciliation before writing.
+
+The report uses planning scope with initial scope as fallback. Adjust actual coverage in
+`07_reporting/actual_scope.yml` alongside the report. Each of `in_scope`, `out_of_scope` and
+`rationale` accepts a list. Use `null` to inherit and `[]` to clear. Refresh to see the three
+stages of scope in the archive.
+
 ## Current Commands
 
 ```bash
@@ -100,6 +141,17 @@ procedures in the program YAML, then rerun without `--overwrite` to refresh
 the QMD table and preserve those fields. For a custom QMD, add an
 `AUTO:AUDIT_PROGRAM` START/END comment pair where the table should appear.
 
+Rerunning `auditflow create audit-program` updates fields that still match the last planning
+values. If both documents changed a field, the program keeps the auditor's wording and the
+command reports the test ID and field. New tests, updates and conflicting edits return the
+program to draft. Preview with `--dry-run` and run `auditflow refresh` after applying changes
+to update linked documents.
+
+The generated `planning_baseline` section stores the last planning values by test ID. On the
+first run in older projects the command fills blanks and flags differences in populated fields.
+To resume inheritance, remove the field key from the program row and rerun the command.
+Once a baseline exists, clearing the text while keeping the key counts as a manual edit.
+
 ## `auditflow create workpapers`
 
 Creates one workpaper per audit program row:
@@ -108,8 +160,9 @@ Creates one workpaper per audit program row:
 05_workpapers/WP-*.qmd
 ```
 
-Rerunning updates the existing QMD title from the audit program and preserves
-the body. Use `--overwrite` only to recreate the whole workpaper.
+Rerunning keeps workpaper bodies and auditor-edited titles in new templates.
+On legacy workpapers without `generated_title`, this command replaces the title.
+Use `refresh` to leave legacy titles alone. Use `--overwrite` only to recreate the whole workpaper.
 
 ## `auditflow create observations`
 
@@ -257,3 +310,102 @@ AuditFlow: Feedback Request
 AuditFlow: Feedback Summary
 AuditFlow: Create Archive
 ```
+
+## Review and reuse
+
+These commands run locally. Existing projects can add the optional files below without
+running initialization again.
+
+### Track requests
+
+Use `00_admin/open_items.yml` to collect questions throughout the engagement.
+
+```yaml
+open_items:
+  - id: Q-003
+    related_to: WP-C-001
+    question: Who approved the urgent order?
+    requested_from: Procurement
+    requested_at: "2026-09-01"
+    due_date: "2026-09-05"
+    status: waiting
+```
+
+Run `auditflow questions` for all unresolved items or `auditflow questions --for Procurement`
+for one recipient. No messages are sent. Use `open`, `waiting` or `resolved`. You can add a
+`resolution`. Dates and recipient are optional. Items become overdue the day after their due
+date. Status shows counts and the overview includes request text. Check it before sharing.
+
+### Link observations and workpapers
+
+Keep using `proposed_observation` for one proposal. For several findings, replace it in
+the workpaper proposal section with a list. Retain any existing observation ID.
+
+```yaml
+proposed_observations:
+  - id: OBS-001
+    title: Orders released before approval
+  - id: OBS-002
+    title: Missing exception register
+```
+
+Run `auditflow create observations` and refine the wording in the observation files.
+To cite additional papers, set `supporting_workpapers: [WP-C-002, WP-C-003]` in the
+observation YAML. Propose each ID only once. The primary workpaper supplies risk and test
+metadata and workpaper context for AI. The overview, report and archive include the
+additional references after refresh.
+
+### Assess changes
+
+Run `auditflow review` to see tests by risk, completed conclusions, distinct evidence links,
+findings, exclusions, questions and validation issues. Completion counts cannot establish
+the quality of a conclusion. In a Git repository, `auditflow review --since HEAD` compares
+the working copy with the latest commit. A tag or commit SHA also works. The comparison
+uses record IDs for structured data and lists changed workpapers, scripts and report files.
+
+Run `auditflow evidence impact` **before** accepting a new evidence baseline. It compares
+file hashes and follows local Markdown links through workpapers to observations and the
+report. For derived files, list inputs by output in `00_admin/evidence_dependencies.yml`
+using paths relative to `04_evidence`.
+
+```yaml
+99_generated/exceptions.csv:
+  - 02_raw_data/orders.csv
+  - 02_raw_data/approvals.csv
+```
+
+Scripts are never executed. Undocumented dependencies cannot be inferred. Check unmatched
+files as well before running `auditflow evidence refresh`.
+
+### Export and reuse procedures
+
+`auditflow export excel` writes program, observation and action sheets to
+`07_reporting/audit.xlsx`. Use `--output path.xlsx` to choose another location and
+`--overwrite` to replace an existing workbook. Excel edits stay in the workbook.
+For older projects consider ignoring `/07_reporting/*.xlsx` in Git to keep exports local.
+
+```powershell
+auditflow library list
+auditflow library apply approval-timing T-001 --dry-run
+auditflow library apply approval-timing T-001
+auditflow library save T-001 approvals --library ../procedures.yml
+auditflow library apply approvals T-002 --library ../procedures.yml
+```
+
+Applying a procedure fills only blank objective, hypothesis and script fields in an
+existing test. A changed program returns to draft. Bundled examples follow the project
+language. Review wording for sensitive details before sharing a library.
+
+```powershell
+auditflow init ../audit-2027 --from . --dry-run
+auditflow init ../audit-2027 --from .
+```
+
+Choose a new folder outside the old project. Set a new ID and period, review objectives,
+notes and initial scope, then decide which risks to include. The file
+`01_planning/previous_audit.yml` contains proposed controls and tests, questions to revisit,
+and previous finding IDs, titles and paths relative to the old project. After creating a new
+program, try `auditflow library apply T-001 T-002 --library 01_planning/previous_audit.yml`.
+Old workpapers, raw data, conclusions, approvals and AI settings stay in the old project.
+Use `--scripts` to include Python and SQL files from `04_evidence/02_raw_data/scripts`.
+Check code and paths before use.

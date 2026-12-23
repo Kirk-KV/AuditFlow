@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import re
+import shutil
+import sys
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Optional
 
@@ -30,14 +34,21 @@ from auditflow.commands.evidence import (
 )
 from auditflow.commands.feedback import create_requests, create_summary
 from auditflow.commands.init_project import create_initial_project
+from auditflow.commands.excel import export_excel
+from auditflow.commands.library import apply_procedure, catalog, save_procedure
+from auditflow.commands.questions import questions
+from auditflow.commands.repeat import repeat_audit
+from auditflow.commands.review import changes_since, evidence_impact, review
 from auditflow.commands.observations import generate_observations
 from auditflow.commands.planning import create_planning_files
 from auditflow.commands.report import update_report_qmd
-from auditflow.commands.status import get_status
+from auditflow.commands.status import get_status, write_overview
+from auditflow.commands.refresh import plan_changes, refresh_project
+from auditflow.yaml_io import read_yaml_mapping, write_yaml
 from auditflow.commands.validate import validate_project
 from auditflow.commands.workpapers import generate_workpapers
 from auditflow.errors import AuditFlowError
-from auditflow.localization import UnsupportedLanguageError
+from auditflow.localization import UnsupportedLanguageError, read_project_language
 from auditflow.project import AuditFlowProjectNotFound, relative_to_cwd, resolve_project
 from auditflow.timeline import record_event, refresh_timeline
 
@@ -55,6 +66,10 @@ evidence_app = typer.Typer(
     help="Track hashes of evidence files kept outside Git.",
     no_args_is_help=True,
 )
+library_app = typer.Typer(help="Reuse procedure drafts.", no_args_is_help=True)
+export_app = typer.Typer(help="Export audit records.", no_args_is_help=True)
+app.add_typer(library_app, name="library")
+app.add_typer(export_app, name="export")
 app.add_typer(create_app, name="create")
 app.add_typer(feedback_app, name="feedback")
 app.add_typer(timeline_app, name="timeline")
@@ -89,6 +104,9 @@ def main() -> None:
     message. Anything else is a defect and keeps its traceback.
     """
 
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     try:
         app()
     except AuditFlowError as exc:
@@ -115,10 +133,14 @@ def require_project(project: Optional[Path]) -> Path:
 
 @app.command()
 def init(
-    path: Path = typer.Argument(..., help="Path where the audit project should be created. Use . for the current folder."),
+    previous: Optional[Path] = typer.Option(None, "--from", help="Seed from a previous audit."),
+    scripts: bool = typer.Option(False, "--scripts", help="Include previous Python and SQL scripts."),
+    interactive: bool = typer.Option(False, "--interactive", help="Prompt for basic audit details."),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    path: Optional[Path] = typer.Argument(None, help="Path where the audit project should be created. Use . for the current folder."),
     overwrite: bool = typer.Option(False, help="Overwrite existing starter files if they already exist."),
-    language: str = typer.Option(
-        "en",
+    language: Optional[str] = typer.Option(
+        None,
         "--language",
         "-l",
         help="Document language for the project: en or ru.",
@@ -141,6 +163,44 @@ def init(
     ),
 ) -> None:
     """Create a new staged AuditFlow project."""
+    if scripts and previous is None:
+        raise typer.BadParameter("--scripts requires --from")
+    if previous is not None:
+        if path is None or overwrite or interactive:
+            raise typer.BadParameter("--from requires a new folder without --overwrite or --interactive")
+        source = require_project(previous)
+        files = repeat_audit(
+            source, path, scripts=scripts, dry_run=dry_run, brand_css=brand_css,
+            report_css=report_css, language=language or read_project_language(source),
+        )
+        if dry_run:
+            typer.echo("Preview only. No project files changed.")
+            typer.echo("\n".join(files))
+        else:
+            record_event(path, event="project_initialized", command="auditflow init --from",
+                         artifact="initial_data.yml")
+            typer.echo(f"Created {path}. Review initial_data.yml and 01_planning/previous_audit.yml")
+        return
+    language = language or "en"
+    if path is None:
+        if not interactive:
+            raise typer.BadParameter("Pass a project folder or use --interactive.")
+        path = Path(typer.prompt("Папка проекта" if language == "ru" else "Project folder"))
+    if interactive and (path / "initial_data.yml").exists() and not overwrite:
+        raise typer.BadParameter("Existing initial_data.yml. Edit the existing project directly.")
+    if dry_run:
+        preview(path, lambda p: create_initial_project(
+            p, overwrite=overwrite, brand_css=brand_css, report_css=report_css, language=language))
+        return
+    details = {}
+    if interactive:
+        ru = language == "ru"
+        for key, en, localized in (("title", "Audit title", "Название аудита"),
+                                   ("id", "Audit ID", "Код аудита"),
+                                   ("company", "Company", "Компания"),
+                                   ("from", "Start date", "Начало периода"),
+                                   ("to", "End date", "Конец периода")):
+            details[key] = typer.prompt(localized if ru else en, default="", show_default=False)
     try:
         result = create_initial_project(
             path,
@@ -152,6 +212,12 @@ def init(
     except UnsupportedLanguageError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
+    if details:
+        initial_path = path / "initial_data.yml"
+        data = read_yaml_mapping(initial_path)
+        data["period"].update({key: details.pop(key) for key in ("from", "to")})
+        data["audit"].update(details)
+        write_yaml(initial_path, data)
     typer.echo(f"AuditFlow project created: {result['project_root']}")
     typer.echo(f"Created folders: {len(result['created_dirs'])}")
     typer.echo(f"Created files: {len(result['created_files'])}")
@@ -165,35 +231,178 @@ def init(
     typer.echo("Next: cd into the project and complete initial_data.yml and 00_admin/*.yml")
 
 
-@app.command()
-def status(
+def preview(root: Path, operation) -> None:
+    typer.echo("Preview only. No project files changed.")
+    changes = plan_changes(root, operation)
+    typer.echo("\n".join(changes) or "No changes.")
+
+
+@app.command("questions")
+def list_questions(
     project: Optional[Path] = project_option(),
+    owner: Optional[str] = typer.Option(None, "--for", "--owner"),
 ) -> None:
-    """Show current workflow status and the next recommended command."""
-    project_root = require_project(project)
-    status_data = get_status(project_root)
+    """List unresolved requests, optionally for a single recipient."""
+    rows = questions(require_project(project), owner=owner)
+    for row in rows:
+        flag = "OVERDUE " if row["overdue"] else ""
+        typer.echo(f"{row['id']} {flag}{row['status']} {row.get('due_date', '')} "
+                   f"{row.get('requested_from', '')} {row.get('related_to', '')} {row['question']}")
+    if not rows:
+        typer.echo("No open questions.")
 
-    typer.echo(f"Audit project: {status_data['audit_title']}")
-    typer.echo(f"Path: {relative_to_cwd(project_root)}")
-    typer.echo("")
-    typer.echo("Stage")
 
-    for row in status_data["rows"]:
-        mark = "✓" if row["done"] else "○"
-        typer.echo(f"{mark} {row['name']} — {row['details']}")
+@app.command("review")
+def review_command(
+    project: Optional[Path] = project_option(),
+    since: Optional[str] = typer.Option(None, "--since", help="Compare to a Git revision."),
+) -> None:
+    """Review risk coverage, unresolved questions and changes locally."""
+    root = require_project(project)
+    typer.echo("\n".join(review(root)))
+    if since:
+        typer.echo(f"Changes since {since}")
+        typer.echo("\n".join(changes_since(root, since)) or "No changes.")
 
-    typer.echo("")
-    typer.echo("Next recommended command:")
-    typer.echo(status_data["next_command"])
+
+@evidence_app.command("impact")
+def impact_command(project: Optional[Path] = project_option()) -> None:
+    """Trace changes since the evidence baseline through workpapers and observations."""
+    typer.echo("\n".join(evidence_impact(require_project(project))) or "No evidence changes.")
+
+
+@export_app.command("excel")
+def excel_command(
+    project: Optional[Path] = project_option(),
+    output: Optional[Path] = typer.Option(None, "--output", "-o"),
+    overwrite: bool = typer.Option(False, "--overwrite"),
+) -> None:
+    """Export program, observations and actions to a local workbook."""
+    typer.echo(export_excel(require_project(project), output, overwrite=overwrite))
+
+
+@library_app.command("list")
+def list_library(
+    library: Optional[Path] = typer.Option(None, "--library"),
+    language: str = typer.Option("en", "--language", "-l"),
+) -> None:
+    """Show bundled procedures or a YAML library."""
+    for name, row in catalog(library, language).items():
+        typer.echo(f"{name} | {row['test_objective'] or row['test_hypothesis']}")
+
+
+@library_app.command("save")
+def save_command(
+    test_id: str, name: str,
+    library: Path = typer.Option(..., "--library"),
+    project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Save objective, hypothesis and steps without evidence or results."""
+    save_procedure(require_project(project), test_id, name, library, dry_run)
+    typer.echo(f"{'Would save' if dry_run else 'Saved'} {name} -> {library}")
+
+
+@library_app.command("apply")
+def apply_command(
+    name: str, test_id: str,
+    library: Optional[Path] = typer.Option(None, "--library"),
+    project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Fill blank procedure fields and return a changed program to draft."""
+    changes = apply_procedure(require_project(project), test_id, name, library, dry_run)
+    if dry_run:
+        typer.echo("Preview only. No project files changed.")
+    typer.echo("\n".join(changes) or "No changes.")
+
+
+@app.command()
+def doctor() -> None:
+    """Check the local environment without installing software or contacting AI providers."""
+    typer.echo(f"AuditFlow {__version__} / Python {sys.version.split()[0]} / {sys.executable}")
+    typer.echo(f"Output: {sys.stdout.encoding}")
+    if (sys.stdout.encoding or "").lower() not in ("utf-8", "utf8"):
+        typer.echo("For Unicode output use python -X utf8 -m auditflow")
+    for tool in ("quarto", "git"):
+        path = shutil.which(tool)
+        note = "optional" if tool == "git" else "install Quarto to render QMD"
+        typer.echo(f"{tool}: {path or note}")
+    for module in ("jupyter", "ipykernel", "pandas", "plotly"):
+        note = "OK" if find_spec(module) else "optional: pip install 'auditflow[analysis]'"
+        typer.echo(f"{module}: {note}")
+
+
+@app.command()
+def status(project: Optional[Path] = project_option(), details: bool = False) -> None:
+    """Show progress and next actions. Use --details to list review prompts."""
+    root = require_project(project)
+    data = get_status(root, verify_manifest=details and (root / "04_evidence/evidence_manifest.yml").exists())
+    ru = data["language"] == "ru"
+    typer.echo(f"{data['audit_title']} ({relative_to_cwd(root)})")
+    for row in data["rows"]:
+        typer.echo(f"[{row['state']}] {row['name']} {row['details']}".rstrip())
+    items = data["errors"] + data["issues"]
+    if items:
+        typer.echo(("Требует внимания" if ru else "Review") + f" ({len(items)})")
+        for item in items if details else items[:3]:
+            typer.echo(f"- {item}")
+        if len(items) > 3 and not details:
+            typer.echo("auditflow status --details")
+    typer.echo(("Далее: " if ru else "Next: ") + data["next_command"])
+
+
+@app.command()
+def overview(project: Optional[Path] = project_option()) -> None:
+    """Write a linked QMD board. Preview with quarto preview audit_overview.qmd."""
+    typer.echo(write_overview(require_project(project)))
+
+
+@app.command()
+def refresh(project: Optional[Path] = project_option(), dry_run: bool = typer.Option(False, "--dry-run")) -> None:
+    """Refresh existing views and the overview without rebuilding the program."""
+    changes, notes = refresh_project(require_project(project), dry_run=dry_run)
+    if dry_run:
+        typer.echo("Preview only. No project files changed.")
+    typer.echo("\n".join(changes) or "No changes.")
+    for note in notes:
+        typer.echo(f"Review: {note}")
+
+
+@app.command()
+def check(
+    project: Optional[Path] = project_option(),
+    target: str = typer.Option("report", "--for", help="fieldwork, report or archive"),
+    strict: bool = False,
+) -> None:
+    """Review readiness without modifying documents or judging audit quality."""
+    if target not in ("fieldwork", "report", "archive"):
+        raise typer.BadParameter("Choose fieldwork, report or archive.")
+    data = get_status(require_project(project), check_evidence=True, target=target)
+    for item in data["errors"]:
+        typer.echo(f"ERROR {item}")
+    for item in data["issues"]:
+        typer.echo(f"REVIEW {item}")
+    errors, warnings = len(data["errors"]), len(data["issues"])
+    if data["language"] == "ru":
+        typer.echo(f"{target}: ошибок {errors}, вопросов {warnings}. Содержание оценивает аудитор.")
+    else:
+        typer.echo(f"{target}: {errors} errors, {warnings} review items. Structural checks only.")
+    if errors or (strict and warnings):
+        raise typer.Exit(1)
 
 
 @create_app.command("planning")
 def create_planning_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     overwrite: bool = typer.Option(False, help="Overwrite existing planning files. Use carefully."),
 ) -> None:
     """Create planning_document.qmd and planning_decision.yml."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: create_planning_files(p, overwrite=overwrite))
+        return
     result = create_planning_files(project_root, overwrite=overwrite)
     typer.echo(f"Planning directory: {result['planning_dir']}")
     typer.echo(f"Created: {len(result['created'])}")
@@ -211,11 +420,23 @@ def create_planning_command(
 @create_app.command("audit-program")
 def create_audit_program_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     overwrite: bool = typer.Option(False, help="Overwrite existing manual fields in audit_program.yml."),
 ) -> None:
     """Create or update the audit program YAML and its QMD table."""
     project_root = require_project(project)
-    result = create_audit_program(project_root, overwrite=overwrite)
+
+    def generate(root: Path) -> dict:
+        result = create_audit_program(root, overwrite=overwrite)
+        if result["manual_fields_preserved"]:
+            for change in result["planning_changes"]:
+                typer.echo(change)
+        return result
+
+    if dry_run:
+        preview(project_root, generate)
+        return
+    result = generate(project_root)
     typer.echo(f"Audit program generated: {result['path']}")
     typer.echo(f"Audit program document: {result['document_path']}")
     _echo_missing_blocks(result["missing_blocks"], "03_audit_program/audit_program.qmd")
@@ -233,10 +454,14 @@ def create_audit_program_command(
 @create_app.command("workpapers")
 def create_workpapers_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     overwrite: bool = typer.Option(False, help="Overwrite existing workpaper files. Use carefully."),
 ) -> None:
     """Create workpaper QMD templates from audit_program.yml."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: generate_workpapers(p, overwrite=overwrite))
+        return
     result = generate_workpapers(project_root, overwrite=overwrite)
     typer.echo(f"Workpapers created: {result['created']}")
     typer.echo(f"Workpapers updated: {result['updated']}")
@@ -254,12 +479,24 @@ def create_workpapers_command(
 @create_app.command("observations")
 def create_observations_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     overwrite: bool = typer.Option(False, help="Overwrite existing OBS-XXX.yml files."),
     clean_stale: bool = typer.Option(False, help="Delete stale observations whose source workpaper no longer proposes an observation."),
     verbose: bool = typer.Option(False, help="Show workpapers without parseable Observation proposal YAML blocks."),
 ) -> None:
     """Create individual OBS-XXX.yml files from workpaper Observation proposal blocks."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: generate_observations(
+            audit_project_root=p,
+            overwrite=overwrite,
+            clean_stale=clean_stale,
+        ))
+        return
+    if clean_stale:
+        preview(project_root, lambda p: generate_observations(
+            audit_project_root=p, overwrite=overwrite, clean_stale=True))
+        typer.confirm("Apply the changes above, including deletions?", abort=True)
     result = generate_observations(
         audit_project_root=project_root,
         overwrite=overwrite,
@@ -314,10 +551,14 @@ def _echo_missing_blocks(missing: tuple[str, ...], document: str) -> None:
 @create_app.command("report")
 def create_report_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     reset_report: bool = typer.Option(False, help="Recreate report.qmd from template. Deletes manual edits."),
 ) -> None:
     """Create or update 07_reporting/report.qmd using protected AUTO blocks."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: update_report_qmd(p, reset_report=reset_report))
+        return
     result = update_report_qmd(project_root, reset_report=reset_report)
     typer.echo(f"Report updated: {result.path}")
     _echo_missing_blocks(result.missing_blocks, "07_reporting/report.qmd")
@@ -332,10 +573,14 @@ def create_report_command(
 @create_app.command("archive")
 def create_archive_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     reset_archive: bool = typer.Option(False, help="Recreate audit_story.qmd from template. Deletes manual edits."),
 ) -> None:
     """Create or update 09_archive/audit_story.qmd."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: update_archive(p, reset=reset_archive, evidence_root=project_root))
+        return
     result = update_archive(project_root, reset=reset_archive)
     typer.echo(f"Audit story updated: {result.path}")
     _echo_missing_blocks(result.missing_blocks, "09_archive/audit_story.qmd")
@@ -350,6 +595,7 @@ def create_archive_command(
 @feedback_app.command("request")
 def feedback_request_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     include_sponsor: bool = typer.Option(False, help="Also generate a request for sponsor."),
     response_due_date: str = typer.Option("", help="Optional response due date, e.g. 2026-04-15."),
     overwrite: bool = typer.Option(False, help="Overwrite generated request text files."),
@@ -357,6 +603,15 @@ def feedback_request_command(
 ) -> None:
     """Create plain-text feedback requests and response templates."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: create_requests(
+            project_root=p,
+            include_sponsor=include_sponsor,
+            response_due_date=response_due_date,
+            overwrite_requests=overwrite,
+            reset_response_templates=reset_response_templates,
+        ))
+        return
     result = create_requests(
         project_root=project_root,
         include_sponsor=include_sponsor,
@@ -382,9 +637,13 @@ def feedback_request_command(
 @feedback_app.command("summary")
 def feedback_summary_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
 ) -> None:
     """Create one 08_feedback/feedback_summary.qmd from response templates."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: create_summary(p))
+        return
     result = create_summary(project_root)
     typer.echo(f"Feedback summary created: {result['summary_path']}")
     typer.echo(f"Responses: {result['received']} received of {result['responses']}")
@@ -393,6 +652,7 @@ def feedback_summary_command(
 @timeline_app.command("refresh")
 def timeline_refresh_command(
     project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
     overwrite_facts: bool = typer.Option(
         False,
         help="Overwrite existing fact dates from recorded events.",
@@ -400,6 +660,9 @@ def timeline_refresh_command(
 ) -> None:
     """Refresh timeline fact dates from recorded workflow events."""
     project_root = require_project(project)
+    if dry_run:
+        preview(project_root, lambda p: refresh_timeline(p, overwrite_facts=overwrite_facts))
+        return
     result = refresh_timeline(project_root, overwrite_facts=overwrite_facts)
     events = result.get("events", [])
     event_count = len(events) if isinstance(events, list) else 0
@@ -458,10 +721,14 @@ def evidence_status_command(
 
 @evidence_app.command("refresh")
 def evidence_refresh_command(
+    dry_run: bool = typer.Option(False, "--dry-run"),
     project: Optional[Path] = project_option(),
 ) -> None:
     """Record the current local evidence hashes in the tracked manifest."""
     project_root = require_project(project)
+    if dry_run:
+        _echo_evidence_changes(compare_evidence(project_root).changes)
+        return
     try:
         result = refresh_evidence_manifest(project_root)
     except EvidenceManifestError as exc:
@@ -782,6 +1049,7 @@ def ai_review_audit_program_command(
 
 @app.command()
 def validate(
+    vscode: bool = typer.Option(False, "--vscode"),
     project: Optional[Path] = project_option(),
     strict: bool = typer.Option(
         False,
@@ -793,6 +1061,34 @@ def validate(
     mode = "strict" if strict else "soft"
     result = validate_project(project_root, strict=strict)
 
+    if vscode:
+        for level, items in (("error", result.errors), ("warning", result.warnings)):
+            for item in items:
+                match = re.search(r"((?:[A-Za-z]:)?[^:\n]*?\.(?:yml|qmd)):", item)
+                path = Path(match[1]) if match else Path("initial_data.yml")
+                if item.startswith("Program row "):
+                    path = Path("03_audit_program/audit_program.yml")
+                if not path.is_absolute():
+                    path = project_root / path
+                location = re.search(r"line (\d+), column (\d+)", item)
+                line, column = location.groups() if location else ("1", "1")
+                if not location and path.is_file():
+                    field = re.search(r"schema error at ([\w.]+):|(\w+) is (?:empty|draft)", item)
+                    if field:
+                        key = (field[1] or field[2]).split(".")[-1]
+                        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                        test = re.search(r"Program row (T-\d+)", item)
+                        active = not test
+                        for index, value in enumerate(lines, 1):
+                            if test and "test_id:" in value:
+                                active = test[1] in value
+                            if active and value.lstrip(" -").startswith(key + ":"):
+                                line = str(index)
+                                break
+                typer.echo(f"{path}:{line}:{column}: {level}: {' '.join(item.splitlines())}")
+        if result.has_failures(strict=strict):
+            raise typer.Exit(1)
+        return
     typer.echo(f"Validating audit project: {project_root}")
     typer.echo(f"Validation mode: {mode}")
     typer.echo("Scope: structural integrity only; audit quality and conclusions are not assessed.")

@@ -22,3 +22,6 @@ ai_outputs/
 !04_evidence/evidence_manifest.yml
 !04_evidence/**/.gitkeep
 !04_evidence/02_raw_data/scripts/**
+
+# Working exports can contain sensitive audit details.
+/07_reporting/*.xlsx
