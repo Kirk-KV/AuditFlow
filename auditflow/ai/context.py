@@ -392,7 +392,8 @@ def build_audit_program_review_context(project_root: Path) -> AuditProgramReview
         if isinstance(row, dict)
     ]
     safe_audit_program = {
-        key: value for key, value in audit_program.items() if key != "program_rows"
+        key: value for key, value in audit_program.items()
+        if key not in {"program_rows", "planning_baseline"}
     }
     safe_audit_program["program_rows"] = safe_program_rows
 

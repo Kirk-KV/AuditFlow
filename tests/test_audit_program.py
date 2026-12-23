@@ -38,3 +38,24 @@ def test_audit_program_regeneration_keeps_planning_fields_only() -> None:
     assert "analysis_refs" not in row
     assert "output_refs" not in row
     assert "evidence_refs" not in row
+
+
+def test_planning_baseline_tracks_test_ids_and_intentional_clears():
+    first = {"risk_id": "R", "id": "T-001", "title": "First"}
+    second = {"risk_id": "R", "id": "T-002", "title": "Second"}
+    plan = {
+        "included_risks": [{"id": "R", "title": "Risk"}],
+        "recommended_tests": [first, second],
+    }
+    program = build_audit_program(plan, None)
+    program["program_rows"][0]["test_objective"] = ""
+    program["program"]["status"] = "approved"
+    plan["recommended_tests"].reverse()
+    reordered = build_audit_program(plan, program)
+    assert reordered["program"]["status"] == "approved"
+    first["title"] = "New first"
+    second["title"] = "New second"
+    updated = build_audit_program(plan, reordered)
+    assert [r["test_objective"] for r in updated["program_rows"]] == ["New second", ""]
+    assert updated["program"]["status"] == "draft"
+    assert build_audit_program(plan, updated) == updated

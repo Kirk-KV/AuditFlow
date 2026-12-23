@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from auditflow.blocks import AUTO_BLOCK_RE
 from auditflow.commands.archive import update_archive
-from auditflow.commands.audit_program import build_audit_program, render_program
+from auditflow.commands.audit_program import build_audit_program, planning_changes, render_program
 from auditflow.commands.observations import generate_observations
 from auditflow.commands.planning import create_planning_files
 from auditflow.commands.report import update_report_qmd
@@ -126,12 +126,7 @@ def program_changes(root: Path) -> list[str]:
     planned = build_audit_program(read_yaml_mapping(root / PLAN), existing, project_messages(root))
     if not isinstance(existing.get("program_rows"), list):
         raise AuditFlowDataError(f"{PROGRAM}: program_rows must be a list")
-    old = {row["test_id"] for row in existing["program_rows"]}
-    return [
-        f"{r['test_id']} ({r['risk_id']}, {r['control_id'] or '-'})"
-        for r in planned["program_rows"]
-        if r["test_id"] not in old
-    ]
+    return planning_changes(existing, planned)
 
 
 def refresh_project(root: Path, *, dry_run: bool) -> tuple[list[str], list[str]]:

@@ -35,6 +35,13 @@ PROGRAM_TABLE_FIELDS = (
 )
 
 
+# Only these fields inherit planning edits. IDs and workpaper references are stable.
+PLANNING_FIELDS = (
+    "risk_title", "risk_reasoning", "control_description", "control_owner",
+    "design_assessment", "planning_approach", "test_objective",
+)
+
+
 def normalize_id(value: Any) -> str | None:
     if value is None:
         return None
@@ -134,6 +141,7 @@ def build_program_rows(
     messages: dict[str, Any],
     *,
     preserve_legacy_refs: bool = False,
+    planning_baseline: dict | None = None,
 ) -> list[dict[str, Any]]:
     """Match explicit tests by ID, implicit ones by a unique risk/control pair."""
     risks = {}
@@ -160,6 +168,9 @@ def build_program_rows(
             )
         controls[key] = control
 
+    previous = (existing_program or {}).get("planning_baseline", {})
+    if not isinstance(previous, dict):
+        raise AuditFlowDataError("audit_program.yml: planning_baseline must be a mapping")
     existing = {}
     refs = set()
     for row in _records(existing_program or {}, "program_rows"):
@@ -243,14 +254,24 @@ def build_program_rows(
                     "test_script": [],
                     "workpaper_ref": ref,
                 }
-                # Keep auditor-owned extensions and refinements. Evidence belongs in workpapers.
+                # Snapshot defaults before applying any local overrides.
+                if planning_baseline is not None:
+                    planning_baseline[tid] = {field: row[field] for field in PLANNING_FIELDS}
+                prior = previous.get(tid, {})
+                if not isinstance(prior, dict):
+                    raise AuditFlowDataError(f"Invalid planning_baseline for {tid}")
                 for field, value in old.items():
-                    if preserve_legacy_refs or field not in {
-                        "analysis_refs",
-                        "output_refs",
-                        "evidence_refs",
+                    if field in PLANNING_FIELDS:
+                        # Without a baseline only blanks can safely inherit a new value.
+                        if field in prior and value == prior[field]:
+                            continue
+                        if field not in prior and value in ("", None):
+                            continue
+                    if not preserve_legacy_refs and field in {
+                        "analysis_refs", "output_refs", "evidence_refs",
                     }:
-                        row[field] = value
+                        continue
+                    row[field] = value
                 rows.append(row)
 
     removed = sorted(set(existing) - used)
@@ -260,6 +281,31 @@ def build_program_rows(
             "Review planning and program IDs before removing or reassigning procedures."
         )
     return rows
+
+
+def planning_changes(previous: dict, planned: dict) -> list[str]:
+    """Describe changes before writing, including conflicting local refinements."""
+    existing = index_by(previous.get("program_rows", []), "test_id")
+    baseline = previous.get("planning_baseline", {})
+    changes = []
+    for row in planned["program_rows"]:
+        tid = row["test_id"]
+        if tid not in existing:
+            changes.append(f"{tid} ({row['risk_id']}, {row['control_id'] or '-'})")
+            continue
+        old = existing[tid]
+        prior = baseline.get(tid, {})
+        incoming = planned["planning_baseline"][tid]
+        updated = [key for key in PLANNING_FIELDS if row[key] != old.get(key, "")]
+        retained = [
+            key for key in PLANNING_FIELDS
+            if row[key] != incoming[key] and prior.get(key) != incoming[key]
+        ]
+        if updated:
+            changes.append(f"{tid} update {', '.join(updated)}")
+        if retained:
+            changes.append(f"{tid} review retained program values for {', '.join(retained)}")
+    return changes
 
 
 def build_planning_warnings(
@@ -307,15 +353,15 @@ def build_audit_program(
 ) -> dict[str, Any]:
     messages = messages or load_messages("en")
     previous = existing_program or {}
+    baseline = {}
     rows = build_program_rows(
-        planning_decision, existing_program, messages, preserve_legacy_refs=preserve_legacy_refs
+        planning_decision, existing_program, messages,
+        preserve_legacy_refs=preserve_legacy_refs, planning_baseline=baseline,
     )
     metadata = previous.get("program", {})
     if not isinstance(metadata, dict):
         raise AuditFlowDataError("audit_program.yml: program must be a mapping")
-    if len(rows) != len(previous.get("program_rows", [])):
-        metadata = {**metadata, "status": "draft"}
-    return {
+    result = {
         **previous,
         "program": {
             "status": "draft",
@@ -326,8 +372,12 @@ def build_audit_program(
             **metadata,
         },
         "program_rows": rows,
+        "planning_baseline": baseline,
         "planning_warnings": build_planning_warnings(planning_decision, messages),
     }
+    if planning_changes(previous, result):
+        result["program"]["status"] = "draft"
+    return result
 
 
 def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[str, Any]:
@@ -367,7 +417,9 @@ def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[st
                 )
     if audit_program != existing_program:
         write_yaml(audit_program_path, audit_program)
-    return render_program(project_root, audit_program, bool(existing_program))
+    result = render_program(project_root, audit_program, bool(existing_program))
+    result["planning_changes"] = planning_changes(existing_program or {}, audit_program)
+    return result
 
 
 def render_program(project_root: Path, audit_program: dict, preserved: bool = True) -> dict:

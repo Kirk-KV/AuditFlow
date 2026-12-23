@@ -425,10 +425,18 @@ def create_audit_program_command(
 ) -> None:
     """Create or update the audit program YAML and its QMD table."""
     project_root = require_project(project)
+
+    def generate(root: Path) -> dict:
+        result = create_audit_program(root, overwrite=overwrite)
+        if result["manual_fields_preserved"]:
+            for change in result["planning_changes"]:
+                typer.echo(change)
+        return result
+
     if dry_run:
-        preview(project_root, lambda p: create_audit_program(p, overwrite=overwrite))
+        preview(project_root, generate)
         return
-    result = create_audit_program(project_root, overwrite=overwrite)
+    result = generate(project_root)
     typer.echo(f"Audit program generated: {result['path']}")
     typer.echo(f"Audit program document: {result['document_path']}")
     _echo_missing_blocks(result["missing_blocks"], "03_audit_program/audit_program.qmd")

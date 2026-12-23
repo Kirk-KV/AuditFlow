@@ -131,6 +131,91 @@ def test_no_mutation_for_broken_report(project):
     assert before == snapshot(project)
 
 
+def test_planning_changes_reach_existing_program_and_observations(project):
+    from auditflow.commands.observations import generate_observations
+
+    wp = project / "05_workpapers/WP-C1.qmd"
+    wp.write_text(
+        wp.read_text(encoding="utf-8").replace('  title: ""', "  title: Manual finding"),
+        encoding="utf-8",
+    )
+    generate_observations(audit_project_root=project, overwrite=False, clean_stale=False)
+    update_report_qmd(project)
+    program = read_yaml_mapping(project / PROGRAM)
+    program["program"]["status"] = "approved"
+    program["program_rows"][0].update(
+        test_hypothesis="Keep this", test_script=["Check"], control_owner="Local owner",
+        custom="Extension", evidence_refs=["my.csv"],
+    )
+    write_yaml(project / PROGRAM, program)
+    plan = read_yaml_mapping(project / PLAN)
+    plan["included_risks"][0].update(title="Updated risk", rationale="New reasoning")
+    plan["controls"][0].update(
+        description="New description", owner="Plan owner",
+        design_assessment="Revised design", planning_approach="Inspect",
+    )
+    plan["recommended_tests"] = [
+        {"id": "T-001", "risk_id": "R1", "control_id": "C1", "test_objective": "New objective"}
+    ]
+    write_yaml(project / PLAN, plan)
+    before = snapshot(project)
+    assert any("risk_title" in v for v in get_status(project)["issues"])
+    assert any("control_description" in v for v in refresh_project(project, dry_run=True)[1])
+    runner = CliRunner()
+    args = ["create", "audit-program", "-p", str(project)]
+    preview = runner.invoke(app, [*args, "--dry-run"])
+    assert preview.exit_code == 0 and "review retained program values for control_owner" in preview.output
+    assert snapshot(project) == before
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0 and "test_objective" in result.output
+    updated = read_yaml_mapping(project / PROGRAM)
+    assert updated["program"]["status"] == "draft"
+    assert updated["program_rows"][0] == {
+        **program["program_rows"][0], "risk_title": "Updated risk", "risk_reasoning": "New reasoning",
+        "control_description": "New description", "design_assessment": "Revised design",
+        "planning_approach": "Inspect", "test_objective": "New objective",
+    }
+    assert updated["program_rows"][1] == program["program_rows"][1]
+    assert "New objective" in (project / PROGRAM).with_suffix(".qmd").read_text(encoding="utf-8")
+    assert create_audit_program(project)["planning_changes"] == []
+    assert read_yaml_mapping(project / PROGRAM) == updated
+    refresh_project(project, dry_run=False)
+    assert "New description" in wp.read_text(encoding="utf-8").splitlines()[1]
+    obs = read_yaml_mapping(project / "06_observations/OBS-001.yml")
+    assert obs["title"] == "Manual finding" and obs["risk_title"] == "Updated risk"
+    assert obs["control_owner"] == "Local owner"
+    assert "Updated risk" in (project / REPORT).read_text(encoding="utf-8")
+    assert not refresh_project(project, dry_run=True)[0]
+
+
+def test_legacy_program_bootstrap_protects_unknown_edits(project):
+    program = read_yaml_mapping(project / PROGRAM)
+    program.pop("planning_baseline")
+    program["program_rows"][0]["risk_title"] = "Existing wording"
+    write_yaml(project / PROGRAM, program)
+    plan = read_yaml_mapping(project / PLAN)
+    plan["controls"][0]["owner"] = "New owner"
+    write_yaml(project / PLAN, plan)
+    changes = create_audit_program(project)["planning_changes"]
+    assert any("retained" in v and "risk_title" in v for v in changes)
+    row = read_yaml_mapping(project / PROGRAM)["program_rows"][0]
+    assert row["risk_title"] == "Existing wording" and row["control_owner"] == "New owner"
+    plan["controls"][0]["owner"] = "Another owner"
+    plan["controls"][0]["description"] = "Another description"
+    write_yaml(project / PLAN, plan)
+    create_audit_program(project)
+    row = read_yaml_mapping(project / PROGRAM)["program_rows"][0]
+    assert row["risk_title"] == "Existing wording"
+    assert row["control_owner"] == "Another owner"
+    assert row["control_description"] == "Another description"
+    # Deleting a key opts that field back into inheritance.
+    program = read_yaml_mapping(project / PROGRAM)
+    del program["program_rows"][0]["risk_title"]
+    write_yaml(project / PROGRAM, program)
+    create_audit_program(project)
+    assert read_yaml_mapping(project / PROGRAM)["program_rows"][0]["risk_title"] == "R1"
+
+
 def test_manual_workpaper_title_and_no_observations(project):
     for wp in (project / "05_workpapers").glob("*.qmd"):
         text = wp.read_text(encoding="utf-8")

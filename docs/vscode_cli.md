@@ -37,8 +37,8 @@ refresh. Previews of individual generators exclude administrative timeline event
 Move first-run suggestions from `pending_risks` to `included_risks` or `excluded_risks`.
 Each recommended test can supply an ID, a risk, an optional control and a test objective.
 For multiple tests of the same risk and control, supply distinct IDs such as `T-001` and `T-002`.
-The program keeps existing IDs, references and refinements. Adding procedures returns the program
-to draft. Ambiguous assignments and unmatched old procedures require reconciliation before writing.
+The program keeps existing IDs, references and refinements. Ambiguous assignments and unmatched
+old procedures require reconciliation before writing.
 
 The report uses planning scope with initial scope as fallback. Adjust actual coverage in
 `07_reporting/actual_scope.yml` alongside the report. Each of `in_scope`, `out_of_scope` and
@@ -140,6 +140,17 @@ The command reads `01_planning/planning_decision.yml`. Edit hypotheses and test
 procedures in the program YAML, then rerun without `--overwrite` to refresh
 the QMD table and preserve those fields. For a custom QMD, add an
 `AUTO:AUDIT_PROGRAM` START/END comment pair where the table should appear.
+
+Rerunning `auditflow create audit-program` updates fields that still match the last planning
+values. If both documents changed a field, the program keeps the auditor's wording and the
+command reports the test ID and field. New tests, updates and conflicting edits return the
+program to draft. Preview with `--dry-run` and run `auditflow refresh` after applying changes
+to update linked documents.
+
+The generated `planning_baseline` section stores the last planning values by test ID. On the
+first run in older projects the command fills blanks and flags differences in populated fields.
+To resume inheritance, remove the field key from the program row and rerun the command.
+Once a baseline exists, clearing the text while keeping the key counts as a manual edit.
 
 ## `auditflow create workpapers`
 
