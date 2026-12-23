@@ -2,6 +2,34 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "AuditFlow: questions",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["questions"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: review",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["review"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: evidence impact",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["evidence","impact"],
+      "problemMatcher": []
+    },
+    {
+      "label": "AuditFlow: export excel",
+      "type": "process",
+      "command": "auditflow",
+      "args": ["export","excel"],
+      "problemMatcher": []
+    },
+    {
       "label": "AuditFlow: status",
       "type": "process",
       "command": "auditflow",

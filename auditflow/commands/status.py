@@ -8,7 +8,8 @@ from urllib.parse import quote
 
 from auditflow.ai.context import extract_workpaper_sections
 from auditflow.commands.evidence import compare_evidence
-from auditflow.commands.observations import extract_observation_block, proposed_title
+from auditflow.commands.observations import extract_observation_block, proposals, sources
+from auditflow.commands.questions import REGISTER, questions
 from auditflow.commands.refresh import ARCHIVE, OVERVIEW, PLAN, PROGRAM, REPORT, program_changes
 from auditflow.commands.validate import collect_ids, validate_project
 from auditflow.document_tables import mapping_rows
@@ -197,17 +198,23 @@ def get_status(
     )
 
     observations = {}
+    primary = {}
     files = [] if target == "fieldwork" else sorted((root / "06_observations").glob("OBS-*.yml"))
     for path in files:
         obs = load_yaml(path)
-        observations[str(obs.get("source_workpaper"))] = path.relative_to(root).as_posix()
+        primary.setdefault(str(obs.get("source_workpaper")), set()).add(path.stem)
+        try:
+            for ref in sources(obs):
+                observations.setdefault(ref, []).append(path.relative_to(root).as_posix())
+        except AuditFlowError:
+            continue  # Already reported by validation.
         for key in ("title", "management_action_plan"):
             if not obs.get(key):
                 issues.append(f"{path.relative_to(root)}: {key}")
     template = read_localized_template("workpaper.qmd", language)
     placeholder = extract_workpaper_sections(template).get("Conclusion")
     count = conclusions = 0
-    proposals = []
+    outstanding = []
     for test in tests:
         ref = str(test.get("workpaper_ref") or "")
         if not is_safe_workpaper_ref(ref):
@@ -223,12 +230,13 @@ def get_status(
                 concluded = bool(conclusion and conclusion != placeholder)
                 conclusions += int(concluded)
                 block = extract_observation_block(path)
-                if block and proposed_title(block) and ref not in observations:
-                    proposals.append(ref)
-                if ref in observations and not proposed_title(block or {}):
-                    issues.append(
-                        f"{observations[ref]}: " + tr("review source ", "проверьте источник ") + ref
-                    )
+                entries = proposals(block or {})
+                expected = {key for key, _ in entries}
+                linked = primary.get(ref, set())
+                if (expected - {""}) - linked or ("" in expected and not linked):
+                    outstanding.append(ref)
+                if (linked - expected and "" not in expected) or ("" in expected and len(linked) > 1):
+                    issues.append(tr("Review proposal IDs in ", "Проверьте ID наблюдений в ") + rel)
                 if not concluded and target != "fieldwork":
                     issues.append(f"{rel}: " + tr("check conclusion", "проверьте вывод"))
             except (AuditFlowError, UnicodeError, OSError) as exc:
@@ -240,11 +248,11 @@ def get_status(
                 str(test.get("test_id")),
                 rel,
                 concluded,
-                observations.get(ref, ""),
+                observations.get(ref, []),
             )
         )
-    if proposals:
-        issues.append("auditflow create observations -> " + ", ".join(proposals))
+    if outstanding:
+        issues.append("auditflow create observations -> " + ", ".join(outstanding))
     stage(
         tr("Workpaper conclusions", "Выводы по тестам"),
         "05_workpapers",
@@ -256,7 +264,7 @@ def get_status(
     )
     obs_state = (
         attention
-        if proposals
+        if outstanding
         else complete
         if files
         else tr("not applicable", "не требуется")
@@ -270,7 +278,7 @@ def get_status(
         "auditflow create observations",
         str(len(files)),
     )
-    if not files and not proposals:
+    if not files and not outstanding:
         stages[-1]["done"] = True
 
     if target != "fieldwork":
@@ -344,6 +352,18 @@ def get_status(
         }[target]:
             if not (root / rel).is_file():
                 issues.append(tr("Missing ", "Нет файла ") + rel)
+    try:
+        requests = questions(root)
+    except AuditFlowError:
+        requests = []  # Validation already reports errors in the register.
+    if requests:
+        waiting = sum(row["status"] == "waiting" for row in requests)
+        late = sum(row["overdue"] for row in requests)
+        stage(
+            tr("Open questions", "Открытые вопросы"), REGISTER, pending, "auditflow questions",
+            f"{len(requests)} / " + tr("waiting", "ждём ответа") + f" {waiting} / "
+            + tr("overdue", "просрочено") + f" {late}",
+        )
     errors, issues = (
         [
             v.replace(str(root) + os.sep, "").replace(str(real) + os.sep, "")
@@ -364,6 +384,7 @@ def get_status(
         audit_title=title,
         rows=stages,
         trace=trace,
+        requests=requests,
         next_command=action,
         errors=errors,
         issues=issues,
@@ -416,6 +437,17 @@ def write_overview(root: Path, *, evidence_root: Path | None = None) -> Path:
         "<ul>"
         + "".join(f"<li>{escape(v)}</li>" for v in data["errors"] + data["issues"])
         + "</ul>",
+        table(
+            ["ID", "Связь", "Вопрос", "Адресат", "Срок", "Статус"]
+            if ru else ["ID", "Related", "Question", "Recipient", "Due", "Status"],
+            [
+                [link(REGISTER, row["id"])]
+                + [escape(row.get(key, "")) for key in
+                   ("related_to", "question", "requested_from", "due_date")]
+                + [row["status"] + ((" • просрочено" if ru else " • overdue") if row["overdue"] else "")]
+                for row in data["requests"]
+            ],
+        ) if data["requests"] else "",
         "<h2>" + ("Покрытие рисков" if ru else "Risk coverage") + "</h2>",
         table(
             ["Риск", "Тест", "Рабочий документ", "Вывод", "Наблюдение"]
@@ -427,7 +459,7 @@ def write_overview(root: Path, *, evidence_root: Path | None = None) -> Path:
                     link(PROGRAM, tid),
                     link(wp, Path(wp).stem),
                     "+" if done else "—",
-                    link(obs, Path(obs).stem),
+                    ", ".join(link(path, Path(path).stem) for path in obs) or "—",
                 )
                 for rid, title, tid, wp, done, obs in data["trace"]
             ],

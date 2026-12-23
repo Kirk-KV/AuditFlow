@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added guided setup, status, stage checks, refresh previews and a linked risk overview.
+- Kept initial, planned and actual scope separate and supported several tests per control.
+- Added optional follow-up questions, multi-source findings, local review with Git comparisons,
+  evidence impact analysis and Excel export.
+- Added repeat audits and reusable English and Russian procedure drafts.
+
 - Added localized tables for planning decisions and the audit program, with
   `planning_approach` available in the starter control definition.
 - Refresh workpaper titles and generated observation fields while preserving

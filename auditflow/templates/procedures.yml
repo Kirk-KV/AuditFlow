@@ -1,0 +1,15 @@
+procedures:
+  duplicate-payments:
+    test_objective: Detect repeated payments to the same supplier.
+    test_hypothesis: A supplier invoice may have been paid more than once.
+    test_script:
+      - Reconcile the payment population to the ledger.
+      - Group by supplier, normalized invoice number, amount and currency.
+      - Inspect matches against reversals, credit notes and supporting documents.
+  approval-timing:
+    test_objective: Check that orders were authorized before release.
+    test_hypothesis: Some orders may have been released before final approval.
+    test_script:
+      - Match order release events to final approval events using the order ID.
+      - Align time zones and investigate missing approvals and reversed timestamps.
+      - Verify the documented exceptions with the process owner.

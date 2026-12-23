@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 
 from auditflow.errors import AuditFlowDataError
+from auditflow.ids import is_safe_workpaper_ref
 from auditflow.yaml_io import read_yaml_mapping, write_yaml
 
 OBSERVATION_SECTION_PATTERN = re.compile(
@@ -115,6 +116,37 @@ def proposed_title(block: dict[str, Any]) -> str:
     return ""
 
 
+def proposals(block: dict) -> list[tuple[str, str]]:
+    if "proposed_observations" not in block:
+        title = proposed_title(block)
+        return [("", title)] if title else []
+    rows = block["proposed_observations"]
+    if not isinstance(rows, list) or proposed_title(block):
+        raise AuditFlowDataError("Use a single proposed_observations list with IDs and titles")
+    result = []
+    for row in rows:
+        key = safe_obs_id(row.get("id")) if isinstance(row, dict) else None
+        if not key or not isinstance(row.get("title"), str) or not row["title"].strip():
+            raise AuditFlowDataError("Each proposal requires an OBS-001 style id and title")
+        if any(existing == key for existing, _ in result):
+            raise AuditFlowDataError(f"{key}: repeated proposal")
+        result.append((key, row["title"].strip()))
+    return result
+
+
+def sources(obs: dict) -> list[str]:
+    primary = str(obs.get("source_workpaper") or "")
+    extra = obs.get("supporting_workpapers", [])
+    if not isinstance(extra, list) or any(
+        not isinstance(ref, str) or not is_safe_workpaper_ref(ref) for ref in extra
+    ):
+        raise AuditFlowDataError("Invalid supporting_workpapers list")
+    refs = ([primary] if primary else []) + extra
+    if len(set(refs)) != len(refs):
+        raise AuditFlowDataError("Duplicate workpaper in observation sources")
+    return refs
+
+
 def index_program_rows(audit_program: dict[str, Any]) -> dict[str, dict[str, Any]]:
     rows = audit_program.get("program_rows", [])
 
@@ -146,7 +178,7 @@ def existing_observation_files(observations_dir: Path) -> list[Path]:
 def read_existing_observations(
     observations_dir: Path,
 ) -> tuple[dict[str, dict[str, Any]], set[str]]:
-    by_workpaper: dict[str, dict[str, Any]] = {}
+    by_id: dict[str, dict[str, Any]] = {}
     used_ids: set[str] = set()
 
     for path in existing_observation_files(observations_dir):
@@ -155,21 +187,16 @@ def read_existing_observations(
             used_ids.add(file_id)
         obs = read_yaml_mapping(path, label="Observation")
 
-        obs_id = safe_obs_id(obs.get("observation_id")) or safe_obs_id(path.stem)
+        obs_id = safe_obs_id(obs.get("observation_id") or path.stem)
         if obs_id:
             used_ids.add(obs_id)
 
-        source_workpaper = obs.get("source_workpaper")
-        if source_workpaper:
-            if str(source_workpaper) in by_workpaper:
-                raise AuditFlowDataError(f"Multiple observations for {source_workpaper}: review {path}")
-            by_workpaper[str(source_workpaper)] = {
-                "path": path,
-                "data": obs,
-                "observation_id": obs_id,
-            }
+        if not obs_id or file_id != obs_id or obs_id in by_id:
+            raise AuditFlowDataError(f"Invalid or duplicate observation ID in {path}")
+        sources(obs)
+        by_id[obs_id] = {"path": path, "data": obs}
 
-    return by_workpaper, used_ids
+    return by_id, used_ids
 
 
 def next_observation_id(used_ids: set[str]) -> str:
@@ -287,7 +314,7 @@ def generate_observations(
     program_rows_by_workpaper = index_program_rows(audit_program)
     observations_dir.mkdir(parents=True, exist_ok=True)
 
-    existing_by_workpaper, used_ids = read_existing_observations(observations_dir)
+    existing_by_id, used_ids = read_existing_observations(observations_dir)
 
     pending = {}
     created = 0
@@ -296,7 +323,8 @@ def generate_observations(
     skipped_not_required = 0
     missing_block: list[str] = []
     stale_candidates: list[Path] = []
-    generated_workpapers: set[str] = set()
+    claimed: set[str] = set()
+    requests = []
 
     for workpaper_path in sorted(workpapers_dir.glob("*.qmd")):
         workpaper_ref = workpaper_ref_from_path(workpaper_path)
@@ -306,35 +334,42 @@ def generate_observations(
             missing_block.append(workpaper_path.name)
             continue
 
-        title = proposed_title(block)
-
-        if not title:
+        entries = proposals(block)
+        if not entries:
             skipped_not_required += 1
             continue
-
-        program_row = program_rows_by_workpaper.get(workpaper_ref)
-        if program_row is None:
+        if workpaper_ref not in program_rows_by_workpaper:
             raise AuditFlowDataError(
                 f"Workpaper {workpaper_ref} has a proposed observation, but no matching "
                 "workpaper_ref was found in 03_audit_program/audit_program.yml. "
-                "Run 'auditflow create audit-program' and 'auditflow create workpapers' "
-                "so the program and the workpaper file names agree."
+                "Run 'auditflow create audit-program' and 'auditflow create workpapers'."
             )
+        for obs_id, title in entries:
+            if not obs_id:
+                matching = [key for key, item in existing_by_id.items()
+                            if item["data"].get("source_workpaper") == workpaper_ref]
+                if len(matching) > 1:
+                    raise AuditFlowDataError(f"{workpaper_ref}: specify individual proposal IDs")
+                obs_id = matching[0] if matching else ""
+            if obs_id:
+                if obs_id in claimed:
+                    raise AuditFlowDataError(
+                        f"{obs_id}: repeated proposal. Add other sources to supporting_workpapers."
+                    )
+                claimed.add(obs_id)
+                used_ids.add(obs_id)
+            requests.append((workpaper_path, obs_id, title))
 
-        existing = existing_by_workpaper.get(workpaper_ref)
-
+    for workpaper_path, obs_id, title in requests:
+        workpaper_ref = workpaper_ref_from_path(workpaper_path)
+        program_row = program_rows_by_workpaper[workpaper_ref]
+        existing = existing_by_id.get(obs_id)
         if existing_only and not existing:
             continue
-        if existing:
-            observation_id = existing["observation_id"] or safe_obs_id(existing["path"].stem)
-            if not observation_id:
-                observation_id = next_observation_id(used_ids)
-        else:
-            observation_id = next_observation_id(used_ids)
-
+        observation_id = obs_id or next_observation_id(used_ids)
+        if existing and existing["data"].get("source_workpaper") != workpaper_ref:
+            raise AuditFlowDataError(f"{observation_id}: different primary workpaper")
         target_path = existing["path"] if existing else observations_dir / f"{observation_id}.yml"
-        generated_workpapers.add(workpaper_ref)
-
         observation = build_observation(
             observation_id=observation_id,
             workpaper_path=workpaper_path,
@@ -343,6 +378,8 @@ def generate_observations(
             title=title,
         )
 
+        if existing and "supporting_workpapers" in existing["data"]:
+            observation["supporting_workpapers"] = existing["data"]["supporting_workpapers"]
         if existing and not overwrite:
             previous = existing["data"]
             if any(previous.get(k) and previous[k] != observation[k]
@@ -361,15 +398,16 @@ def generate_observations(
         else:
             created += 1
 
-    for source_workpaper, existing in existing_by_workpaper.items():
-        if source_workpaper not in generated_workpapers:
-            stale_candidates.append(existing["path"])
+    for obs_id, item in existing_by_id.items():
+        if obs_id in claimed:
+            continue
+        stale_candidates.append(item["path"])
+        ref = str(item["data"].get("source_workpaper") or "")
+        if clean_stale and (not is_safe_workpaper_ref(ref) or not (workpapers_dir / f"{ref}.qmd").is_file()
+                            or item["data"].get("supporting_workpapers")):
+            raise AuditFlowDataError(f"Review sources before removing {item['path'].name}.")
 
     deleted_stale = 0
-    if clean_stale:
-        for ref, item in existing_by_workpaper.items():
-            if item["path"] in stale_candidates and not (workpapers_dir / f"{ref}.qmd").is_file():
-                raise AuditFlowDataError(f"Missing workpaper {ref}. Cannot remove {item['path'].name}.")
     if clean_stale and missing_block:
         raise AuditFlowDataError("Cannot clean observations with missing proposal blocks: " + ", ".join(missing_block))
     for target_path, observation in pending.items():

@@ -25,6 +25,7 @@ OVERVIEW = "audit_overview.qmd"
 INPUTS = (
     "initial_data.yml",
     "00_admin/team.yml",
+    "00_admin/open_items.yml",
     "00_admin/stakeholders.yml",
     "00_admin/settings.yml",
     "00_admin/timeline.yml",

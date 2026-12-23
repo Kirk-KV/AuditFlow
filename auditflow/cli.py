@@ -34,6 +34,11 @@ from auditflow.commands.evidence import (
 )
 from auditflow.commands.feedback import create_requests, create_summary
 from auditflow.commands.init_project import create_initial_project
+from auditflow.commands.excel import export_excel
+from auditflow.commands.library import apply_procedure, catalog, save_procedure
+from auditflow.commands.questions import questions
+from auditflow.commands.repeat import repeat_audit
+from auditflow.commands.review import changes_since, evidence_impact, review
 from auditflow.commands.observations import generate_observations
 from auditflow.commands.planning import create_planning_files
 from auditflow.commands.report import update_report_qmd
@@ -43,7 +48,7 @@ from auditflow.yaml_io import read_yaml_mapping, write_yaml
 from auditflow.commands.validate import validate_project
 from auditflow.commands.workpapers import generate_workpapers
 from auditflow.errors import AuditFlowError
-from auditflow.localization import UnsupportedLanguageError
+from auditflow.localization import UnsupportedLanguageError, read_project_language
 from auditflow.project import AuditFlowProjectNotFound, relative_to_cwd, resolve_project
 from auditflow.timeline import record_event, refresh_timeline
 
@@ -61,6 +66,10 @@ evidence_app = typer.Typer(
     help="Track hashes of evidence files kept outside Git.",
     no_args_is_help=True,
 )
+library_app = typer.Typer(help="Reuse procedure drafts.", no_args_is_help=True)
+export_app = typer.Typer(help="Export audit records.", no_args_is_help=True)
+app.add_typer(library_app, name="library")
+app.add_typer(export_app, name="export")
 app.add_typer(create_app, name="create")
 app.add_typer(feedback_app, name="feedback")
 app.add_typer(timeline_app, name="timeline")
@@ -124,12 +133,14 @@ def require_project(project: Optional[Path]) -> Path:
 
 @app.command()
 def init(
+    previous: Optional[Path] = typer.Option(None, "--from", help="Seed from a previous audit."),
+    scripts: bool = typer.Option(False, "--scripts", help="Include previous Python and SQL scripts."),
     interactive: bool = typer.Option(False, "--interactive", help="Prompt for basic audit details."),
     dry_run: bool = typer.Option(False, "--dry-run"),
     path: Optional[Path] = typer.Argument(None, help="Path where the audit project should be created. Use . for the current folder."),
     overwrite: bool = typer.Option(False, help="Overwrite existing starter files if they already exist."),
-    language: str = typer.Option(
-        "en",
+    language: Optional[str] = typer.Option(
+        None,
         "--language",
         "-l",
         help="Document language for the project: en or ru.",
@@ -152,6 +163,25 @@ def init(
     ),
 ) -> None:
     """Create a new staged AuditFlow project."""
+    if scripts and previous is None:
+        raise typer.BadParameter("--scripts requires --from")
+    if previous is not None:
+        if path is None or overwrite or interactive:
+            raise typer.BadParameter("--from requires a new folder without --overwrite or --interactive")
+        source = require_project(previous)
+        files = repeat_audit(
+            source, path, scripts=scripts, dry_run=dry_run, brand_css=brand_css,
+            report_css=report_css, language=language or read_project_language(source),
+        )
+        if dry_run:
+            typer.echo("Preview only. No project files changed.")
+            typer.echo("\n".join(files))
+        else:
+            record_event(path, event="project_initialized", command="auditflow init --from",
+                         artifact="initial_data.yml")
+            typer.echo(f"Created {path}. Review initial_data.yml and 01_planning/previous_audit.yml")
+        return
+    language = language or "en"
     if path is None:
         if not interactive:
             raise typer.BadParameter("Pass a project folder or use --interactive.")
@@ -204,6 +234,86 @@ def init(
 def preview(root: Path, operation) -> None:
     typer.echo("Preview only. No project files changed.")
     changes = plan_changes(root, operation)
+    typer.echo("\n".join(changes) or "No changes.")
+
+
+@app.command("questions")
+def list_questions(
+    project: Optional[Path] = project_option(),
+    owner: Optional[str] = typer.Option(None, "--for", "--owner"),
+) -> None:
+    """List unresolved requests, optionally for a single recipient."""
+    rows = questions(require_project(project), owner=owner)
+    for row in rows:
+        flag = "OVERDUE " if row["overdue"] else ""
+        typer.echo(f"{row['id']} {flag}{row['status']} {row.get('due_date', '')} "
+                   f"{row.get('requested_from', '')} {row.get('related_to', '')} {row['question']}")
+    if not rows:
+        typer.echo("No open questions.")
+
+
+@app.command("review")
+def review_command(
+    project: Optional[Path] = project_option(),
+    since: Optional[str] = typer.Option(None, "--since", help="Compare to a Git revision."),
+) -> None:
+    """Review risk coverage, unresolved questions and changes locally."""
+    root = require_project(project)
+    typer.echo("\n".join(review(root)))
+    if since:
+        typer.echo(f"Changes since {since}")
+        typer.echo("\n".join(changes_since(root, since)) or "No changes.")
+
+
+@evidence_app.command("impact")
+def impact_command(project: Optional[Path] = project_option()) -> None:
+    """Trace changes since the evidence baseline through workpapers and observations."""
+    typer.echo("\n".join(evidence_impact(require_project(project))) or "No evidence changes.")
+
+
+@export_app.command("excel")
+def excel_command(
+    project: Optional[Path] = project_option(),
+    output: Optional[Path] = typer.Option(None, "--output", "-o"),
+    overwrite: bool = typer.Option(False, "--overwrite"),
+) -> None:
+    """Export program, observations and actions to a local workbook."""
+    typer.echo(export_excel(require_project(project), output, overwrite=overwrite))
+
+
+@library_app.command("list")
+def list_library(
+    library: Optional[Path] = typer.Option(None, "--library"),
+    language: str = typer.Option("en", "--language", "-l"),
+) -> None:
+    """Show bundled procedures or a YAML library."""
+    for name, row in catalog(library, language).items():
+        typer.echo(f"{name} | {row['test_objective'] or row['test_hypothesis']}")
+
+
+@library_app.command("save")
+def save_command(
+    test_id: str, name: str,
+    library: Path = typer.Option(..., "--library"),
+    project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Save objective, hypothesis and steps without evidence or results."""
+    save_procedure(require_project(project), test_id, name, library, dry_run)
+    typer.echo(f"{'Would save' if dry_run else 'Saved'} {name} -> {library}")
+
+
+@library_app.command("apply")
+def apply_command(
+    name: str, test_id: str,
+    library: Optional[Path] = typer.Option(None, "--library"),
+    project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Fill blank procedure fields and return a changed program to draft."""
+    changes = apply_procedure(require_project(project), test_id, name, library, dry_run)
+    if dry_run:
+        typer.echo("Preview only. No project files changed.")
     typer.echo("\n".join(changes) or "No changes.")
 
 

@@ -24,6 +24,7 @@ from auditflow.localization import (
     read_project_language,
     translated_term,
 )
+from auditflow.commands.observations import sources
 from auditflow.scope import ACTUAL_SCOPE, scope_history
 from auditflow.yaml_io import read_optional_yaml_mapping
 
@@ -373,7 +374,7 @@ def build_detailed_observations(project_root: Path) -> str:
 <strong>ID:</strong> {esc(obs_id)} ·
 <strong>{esc(message(messages, "report.status"))}:</strong> {esc(translated_term(messages, "status", obs.get("status")))} ·
 <strong>{esc(message(messages, "report.risk"))}:</strong> {esc(text(obs.get("risk_id")))} — {esc(text(obs.get("risk_title")))} ·
-<strong>{esc(message(messages, "report.workpaper"))}:</strong> {esc(text(obs.get("source_workpaper")))}
+<strong>{esc(message(messages, "report.workpaper"))}:</strong> {esc(", ".join(sources(obs)))}
 </div>
 <h4>{esc(message(messages, "report.criteria"))}</h4>
 {narrative(obs.get("criteria"))}

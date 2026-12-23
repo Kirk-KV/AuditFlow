@@ -1,0 +1,24 @@
+{
+  "title": "AuditFlow requests",
+  "type": "object",
+  "required": ["open_items"],
+  "properties": {
+    "open_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "question", "status"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^Q-[0-9]{3,}$"},
+          "related_to": {"type": "string"},
+          "question": {"type": "string", "pattern": "\\S"},
+          "requested_from": {"type": "string"},
+          "requested_at": {"type": "string", "format": "date"},
+          "due_date": {"type": "string", "format": "date"},
+          "status": {"enum": ["open", "waiting", "resolved"]},
+          "resolution": {"type": "string"}
+        }
+      }
+    }
+  }
+}

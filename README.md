@@ -87,6 +87,10 @@ run `auditflow status --details` and preview changes with `auditflow refresh --d
 Run `auditflow refresh` and open the board with `quarto preview audit_overview.qmd`.
 Use `auditflow check --for report` before release. See the [CLI guide](docs/vscode_cli.md).
 
+Use `auditflow review` for risk coverage and `auditflow evidence impact` before updating the
+evidence baseline. The [review and reuse guide](docs/vscode_cli.md#review-and-reuse)
+covers open requests, multiple workpaper links, Excel export and repeat audits.
+
 Common commands:
 
 ```bash

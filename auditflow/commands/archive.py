@@ -15,6 +15,7 @@ from auditflow.blocks import (
     update_front_matter,
 )
 from auditflow.commands.audit_program import get_risk_reasoning, get_risk_title
+from auditflow.commands.observations import sources
 from auditflow.commands.evidence import EXCLUDED_FILE_NAMES
 from auditflow.localization import (
     load_messages,
@@ -258,7 +259,7 @@ def build_observations_outcome(project_root: Path) -> str:
             obs.get("title", ""),
             translated_term(messages, "severity", obs.get("severity", "")),
             translated_term(messages, "status", obs.get("status", "")),
-            obs.get("source_workpaper", ""),
+            ", ".join(sources(obs)),
         ]
         for obs in observations
     ]

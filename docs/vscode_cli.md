@@ -299,3 +299,102 @@ AuditFlow: Feedback Request
 AuditFlow: Feedback Summary
 AuditFlow: Create Archive
 ```
+
+## Review and reuse
+
+These commands run locally. Existing projects can add the optional files below without
+running initialization again.
+
+### Track requests
+
+Use `00_admin/open_items.yml` to collect questions throughout the engagement.
+
+```yaml
+open_items:
+  - id: Q-003
+    related_to: WP-C-001
+    question: Who approved the urgent order?
+    requested_from: Procurement
+    requested_at: "2026-09-01"
+    due_date: "2026-09-05"
+    status: waiting
+```
+
+Run `auditflow questions` for all unresolved items or `auditflow questions --for Procurement`
+for one recipient. No messages are sent. Use `open`, `waiting` or `resolved`. You can add a
+`resolution`. Dates and recipient are optional. Items become overdue the day after their due
+date. Status shows counts and the overview includes request text. Check it before sharing.
+
+### Link observations and workpapers
+
+Keep using `proposed_observation` for one proposal. For several findings, replace it in
+the workpaper proposal section with a list. Retain any existing observation ID.
+
+```yaml
+proposed_observations:
+  - id: OBS-001
+    title: Orders released before approval
+  - id: OBS-002
+    title: Missing exception register
+```
+
+Run `auditflow create observations` and refine the wording in the observation files.
+To cite additional papers, set `supporting_workpapers: [WP-C-002, WP-C-003]` in the
+observation YAML. Propose each ID only once. The primary workpaper supplies risk and test
+metadata and workpaper context for AI. The overview, report and archive include the
+additional references after refresh.
+
+### Assess changes
+
+Run `auditflow review` to see tests by risk, completed conclusions, distinct evidence links,
+findings, exclusions, questions and validation issues. Completion counts cannot establish
+the quality of a conclusion. In a Git repository, `auditflow review --since HEAD` compares
+the working copy with the latest commit. A tag or commit SHA also works. The comparison
+uses record IDs for structured data and lists changed workpapers, scripts and report files.
+
+Run `auditflow evidence impact` **before** accepting a new evidence baseline. It compares
+file hashes and follows local Markdown links through workpapers to observations and the
+report. For derived files, list inputs by output in `00_admin/evidence_dependencies.yml`
+using paths relative to `04_evidence`.
+
+```yaml
+99_generated/exceptions.csv:
+  - 02_raw_data/orders.csv
+  - 02_raw_data/approvals.csv
+```
+
+Scripts are never executed. Undocumented dependencies cannot be inferred. Check unmatched
+files as well before running `auditflow evidence refresh`.
+
+### Export and reuse procedures
+
+`auditflow export excel` writes program, observation and action sheets to
+`07_reporting/audit.xlsx`. Use `--output path.xlsx` to choose another location and
+`--overwrite` to replace an existing workbook. Excel edits stay in the workbook.
+For older projects consider ignoring `/07_reporting/*.xlsx` in Git to keep exports local.
+
+```powershell
+auditflow library list
+auditflow library apply approval-timing T-001 --dry-run
+auditflow library apply approval-timing T-001
+auditflow library save T-001 approvals --library ../procedures.yml
+auditflow library apply approvals T-002 --library ../procedures.yml
+```
+
+Applying a procedure fills only blank objective, hypothesis and script fields in an
+existing test. A changed program returns to draft. Bundled examples follow the project
+language. Review wording for sensitive details before sharing a library.
+
+```powershell
+auditflow init ../audit-2027 --from . --dry-run
+auditflow init ../audit-2027 --from .
+```
+
+Choose a new folder outside the old project. Set a new ID and period, review objectives,
+notes and initial scope, then decide which risks to include. The file
+`01_planning/previous_audit.yml` contains proposed controls and tests, questions to revisit,
+and previous finding IDs, titles and paths relative to the old project. After creating a new
+program, try `auditflow library apply T-001 T-002 --library 01_planning/previous_audit.yml`.
+Old workpapers, raw data, conclusions, approvals and AI settings stay in the old project.
+Use `--scripts` to include Python and SQL files from `04_evidence/02_raw_data/scripts`.
+Check code and paths before use.

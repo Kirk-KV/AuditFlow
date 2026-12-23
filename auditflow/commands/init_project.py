@@ -124,6 +124,7 @@ def create_initial_project(
     starter_yaml_templates = {
         "initial_data.yml": project_root / "initial_data.yml",
         "decisions.yml": project_root / "00_admin" / "decisions.yml",
+        "open_items.yml": project_root / "00_admin" / "open_items.yml",
         "ai.yml": project_root / "00_admin" / "ai.yml",
     }
 
@@ -207,7 +208,7 @@ def create_initial_project(
     )
 
     schemas = Path(__file__).resolve().parents[1] / "schemas"
-    for name in ("initial", "planning", "audit_program", "observations"):
+    for name in ("initial", "planning", "audit_program", "observations", "open_items"):
         target = project_root / ".vscode/schemas" / f"{name}.schema.json"
         if name == "initial":
             sources = [json.loads((schemas / f"{part}.schema.json").read_text(encoding="utf-8"))

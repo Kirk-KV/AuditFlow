@@ -5,6 +5,7 @@
   },
   "yaml.format.enable": true,
   "yaml.schemas": {
+    "./.vscode/schemas/open_items.schema.json": "00_admin/open_items.yml",
     "./.vscode/schemas/initial.schema.json": "initial_data.yml",
     "./.vscode/schemas/audit_program.schema.json": "03_audit_program/audit_program.yml",
     "./.vscode/schemas/observations.schema.json": "06_observations/OBS-*.yml",

@@ -18,6 +18,8 @@ from auditflow.blocks import (
     stamped_observations_digest,
 )
 from auditflow.commands.evidence import EvidenceManifestError, load_evidence_manifest
+from auditflow.commands.observations import extract_observation_block, proposals, sources
+from auditflow.commands.questions import questions
 from auditflow.errors import AuditFlowError
 from auditflow.ids import is_safe_workpaper_ref
 from auditflow.scope import scope_history
@@ -321,6 +323,7 @@ def validate_audit_program(
     for duplicate in sorted(duplicate_values([ref.casefold() for ref in workpaper_refs])):
         result.error(f"03_audit_program/audit_program.yml: duplicate workpaper_ref: {duplicate}")
 
+    proposal_sources = {}
     for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             result.error(
@@ -351,6 +354,16 @@ def validate_audit_program(
                     f"05_workpapers/{workpaper_ref}.qmd"
                 )
             else:
+                try:
+                    for key, _ in proposals(extract_observation_block(workpaper_path) or {}):
+                        if key and key in proposal_sources:
+                            result.error(
+                                f"{workpaper_path}: {key} already proposed in {proposal_sources[key]}"
+                            )
+                        if key:
+                            proposal_sources[key] = workpaper_ref
+                except (AuditFlowError, OSError, UnicodeError) as exc:
+                    result.error(f"{workpaper_path}: {exc}")
                 metadata = load_qmd_front_matter(workpaper_path, result)
                 auditflow_metadata = metadata.get("auditflow", {})
                 declared_ref = (
@@ -425,6 +438,8 @@ def validate_observations(
         observation_id = str(observation.get("observation_id") or "")
         if observation_id:
             observation_ids.append(observation_id)
+            if observation_id != observation_path.stem:
+                result.error(f"{observation_path}: filename must match {observation_id}")
 
         source_workpaper = str(observation.get("source_workpaper") or "")
         if source_workpaper and source_workpaper not in rows_by_workpaper:
@@ -433,6 +448,14 @@ def validate_observations(
                 "is not present in audit_program.yml"
             )
 
+        try:
+            for ref in sources(observation):
+                if ref != source_workpaper and ref not in rows_by_workpaper:
+                    result.error(f"{observation_path}: unknown supporting workpaper {ref}")
+                elif ref != source_workpaper:
+                    validate_reference(project_root, f"05_workpapers/{ref}.qmd", str(observation_path), result)
+        except AuditFlowError as exc:
+            result.error(f"{observation_path}: {exc}")
         linked_row = rows_by_workpaper.get(source_workpaper)
 
         test_id = str(observation.get("test_id") or "")
@@ -701,6 +724,11 @@ def validate_project(project_root: Path, *, strict: bool = False,
     load_yaml(project_root / "initial_data.yml", result)
     for file_name in REQUIRED_ADMIN_FILES:
         load_yaml(project_root / "00_admin" / file_name, result)
+
+    try:
+        questions(project_root)
+    except AuditFlowError as exc:
+        result.error(str(exc))
 
     declared_risk_ids = validate_initial_data(project_root, result)
     included_risk_ids = validate_planning_decision(
