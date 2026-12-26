@@ -5,7 +5,7 @@ from pathlib import Path
 import yaml
 
 from auditflow.commands.audit_program import render_program
-from auditflow.commands.refresh import PROGRAM, plan_changes
+from auditflow.commands.refresh import PROGRAM, check_markers, plan_changes
 from auditflow.document_tables import mapping_rows
 from auditflow.errors import AuditFlowDataError
 from auditflow.localization import read_project_language
@@ -104,13 +104,14 @@ def write_program(path: Path, program: dict) -> None:
 
 
 def apply_procedure(
-    root: Path, test_id: str, name: str, path: Path | None, dry_run: bool
+    root: Path, test_id: str, name: str, path: Path | None, dry_run: bool, *, confirm=None
 ) -> list[str]:
     item = catalog(path, read_project_language(root)).get(name)
     if not item:
         raise AuditFlowDataError(f"Unknown procedure {name}")
 
     def apply(stage: Path):
+        check_markers(stage, (Path(PROGRAM).with_suffix(".qmd").as_posix(),))
         program = read_yaml_mapping(stage / PROGRAM)
         row = find_test(program, test_id)
         updates = {key: value for key, value in item.items() if value and not row.get(key)}
@@ -123,4 +124,4 @@ def apply_procedure(
         write_program(stage / PROGRAM, program)
         render_program(stage, program)
 
-    return plan_changes(root, apply, apply=not dry_run)
+    return plan_changes(root, apply, apply=not dry_run, confirm=confirm)

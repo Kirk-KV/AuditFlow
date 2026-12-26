@@ -21,6 +21,11 @@ The base installation is sufficient for the CLI. To run the bundled analytical e
 
 ---
 
+Run `auditflow` in a terminal to create or open a project. Inside the audit folder,
+press **Ctrl+Shift+B** in VS Code and choose **Continue**. You can also add a risk,
+decide whether to include it and select **Prepare several documents → Fieldwork**.
+Keep writing conclusions in the workpapers. The commands below are available for automation.
+
 ## 2. Create an Audit Project
 
 ```bash

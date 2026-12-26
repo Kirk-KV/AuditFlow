@@ -25,3 +25,6 @@ ai_outputs/
 
 # Working exports can contain sensitive audit details.
 /07_reporting/*.xlsx
+
+# Backups may contain local workspace settings.
+/.vscode/.auditflow-backups/

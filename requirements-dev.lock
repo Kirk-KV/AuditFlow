@@ -6,12 +6,15 @@
 # separately; the CI integration job uses Quarto 1.8.27.
 
 httpx==0.28.1
+json5==0.13.0
 jsonschema==4.26.0
 jupyter==1.1.1
 markdown-it-py==4.2.0
 openpyxl==3.1.5
 pandas==3.0.3
 plotly==6.8.0
+prompt-toolkit==3.0.52
+ruamel.yaml==0.18.16
 pytest==9.1.1
 PyYAML==6.0.3
 typer==0.26.8

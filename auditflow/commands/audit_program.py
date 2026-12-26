@@ -16,7 +16,7 @@ from auditflow.localization import (
     read_project_language,
     render_localized_template,
 )
-from auditflow.yaml_io import read_optional_yaml_mapping, read_yaml_mapping, write_yaml
+from auditflow.yaml_io import read_optional_yaml_mapping, read_yaml_mapping, update_yaml, write_yaml
 
 PROGRAM_TABLE_FIELDS = (
     "test_id",
@@ -380,6 +380,27 @@ def build_audit_program(
     return result
 
 
+def merge_program(doc: dict, program: dict) -> None:
+    """Keep comments on existing procedures when planning introduces new ones."""
+    for key, value in program.items():
+        if doc.get(key) == value:
+            continue
+        if key == "program_rows" and isinstance(doc.get(key), list):
+            existing = index_by(doc[key], "test_id")
+            ordered = []
+            for item in value:
+                row = existing.get(item["test_id"], {})
+                row.update({k: v for k, v in item.items() if k not in row or v != row[k]})
+                ordered.append(row)
+            doc[key][:] = ordered
+        elif isinstance(value, dict) and isinstance(doc.get(key), dict):
+            doc[key].update({k: v for k, v in value.items() if doc[key].get(k) != v})
+        else:
+            doc[key] = value
+    if doc != program:
+        raise AuditFlowDataError("Cannot safely merge the commented audit program")
+
+
 def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[str, Any]:
     planning_decision_path = project_root / "01_planning" / "planning_decision.yml"
     audit_program_path = project_root / "03_audit_program" / "audit_program.yml"
@@ -416,7 +437,10 @@ def create_audit_program(project_root: Path, overwrite: bool = False) -> dict[st
                     f"Unlinked workpaper {ref} already exists. Review before reuse."
                 )
     if audit_program != existing_program:
-        write_yaml(audit_program_path, audit_program)
+        if existing_program and b"#" in audit_program_path.read_bytes():
+            update_yaml(audit_program_path, lambda doc: merge_program(doc, audit_program))
+        else:
+            write_yaml(audit_program_path, audit_program)
     result = render_program(project_root, audit_program, bool(existing_program))
     result["planning_changes"] = planning_changes(existing_program or {}, audit_program)
     return result

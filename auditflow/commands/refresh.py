@@ -47,6 +47,7 @@ INPUTS = (
     "08_feedback/README.md",
     OVERVIEW,
     ".vscode/*.json",
+    ".vscode/auditflow.code-snippets",
     ".vscode/schemas/*.json",
     "styles/*.css",
     "styles/quarto-html.yml",
@@ -71,14 +72,20 @@ def _replace(path: Path, data: bytes | None) -> None:
 
 
 def plan_changes(
-    root: Path, operation: Callable[[Path], object], *, apply: bool = False, overview: bool = False
+    root: Path,
+    operation: Callable[[Path], object],
+    *,
+    apply: bool = False,
+    overview: bool = False,
+    confirm: Callable[[list[str]], bool] | None = None,
+    inputs: tuple[str, ...] = INPUTS,
 ) -> list[str]:
     """Build the same file set for preview and commit. Roll back failed writes."""
     root = root.resolve()
     before = {}
     with TemporaryDirectory(prefix="af-") as directory:
         stage = Path(directory)
-        for pattern in INPUTS:
+        for pattern in inputs:
             for path in root.glob(pattern):
                 if not path.is_file():
                     continue
@@ -102,10 +109,14 @@ def plan_changes(
         target = root / rel
         if target.resolve() != target:
             raise AuditFlowFileError(f"Cannot write through a link: {rel}")
-    if apply:
+    if apply and changes:
+        if confirm is not None and not confirm(summary):
+            return []
         for rel in before.keys() | set(changes):
             target = root / rel
-            if (target.read_bytes() if target.exists() else None) != before.get(rel):
+            if target.resolve() != target or (
+                target.read_bytes() if target.exists() else None
+            ) != before.get(rel):
                 raise AuditFlowFileError(f"Changed during refresh: {rel}. Please retry.")
         written = []
         try:
@@ -129,30 +140,43 @@ def program_changes(root: Path) -> list[str]:
     return planning_changes(existing, planned)
 
 
-def refresh_project(root: Path, *, dry_run: bool) -> tuple[list[str], list[str]]:
+def check_markers(
+    stage: Path,
+    documents: tuple[str, ...] = (
+        "01_planning/planning_document.qmd",
+        "03_audit_program/audit_program.qmd",
+        REPORT,
+        ARCHIVE,
+    ),
+) -> None:
+    for rel in documents:
+        path = stage / rel
+        if not path.exists():
+            continue
+        content = path.read_text(encoding="utf-8")
+        matches = list(AUTO_BLOCK_RE.finditer(content))
+        names = [m["name"] for m in matches]
+        if (
+            len(set(names)) != len(names)
+            or content.count("<!-- AUTO:") != 2 * len(matches)
+            or any("<!-- MANUAL:" in m[0] for m in matches)
+        ):
+            raise AuditFlowDataError(f"{rel}: inconsistent AUTO markers. Check block boundaries.")
+
+
+def refresh_project(
+    root: Path,
+    *,
+    dry_run: bool,
+    confirm: Callable[[list[str], list[str]], bool] | None = None,
+    prepare: Callable[[Path, list[str]], None] | None = None,
+) -> tuple[list[str], list[str]]:
     notes = []
 
     def refresh(stage: Path) -> None:
-        for rel in (
-            "01_planning/planning_document.qmd",
-            "03_audit_program/audit_program.qmd",
-            REPORT,
-            ARCHIVE,
-        ):
-            path = stage / rel
-            if not path.exists():
-                continue
-            content = path.read_text(encoding="utf-8")
-            matches = list(AUTO_BLOCK_RE.finditer(content))
-            names = [m["name"] for m in matches]
-            if (
-                len(set(names)) != len(names)
-                or content.count("<!-- AUTO:") != 2 * len(matches)
-                or any("<!-- MANUAL:" in m[0] for m in matches)
-            ):
-                raise AuditFlowDataError(
-                    f"{rel}: inconsistent AUTO markers. Check block boundaries."
-                )
+        check_markers(stage)
+        if prepare:
+            prepare(stage, notes)
         if (stage / PLAN).exists() and (stage / "01_planning/planning_document.qmd").exists():
             missing = create_planning_files(stage)["missing_blocks"]
             if missing:
@@ -181,6 +205,7 @@ def refresh_project(root: Path, *, dry_run: bool) -> tuple[list[str], list[str]]
                     )
 
     try:
-        return plan_changes(root, refresh, apply=not dry_run, overview=True), notes
+        approve = (lambda files: confirm(files, notes)) if confirm else None
+        return plan_changes(root, refresh, apply=not dry_run, overview=True, confirm=approve), notes
     except (OSError, UnicodeError, TypeError, AttributeError) as exc:
         raise AuditFlowFileError(f"Cannot refresh project: {exc}") from exc

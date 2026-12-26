@@ -55,7 +55,8 @@ from auditflow.timeline import record_event, refresh_timeline
 app = typer.Typer(
     name="auditflow",
     help="A lightweight framework for structured, traceable internal audit work.",
-    no_args_is_help=True,
+    no_args_is_help=False,
+    invoke_without_command=True,
 )
 
 create_app = typer.Typer(help="Create staged audit artifacts.", no_args_is_help=True)
@@ -85,6 +86,7 @@ def _version_callback(value: bool) -> None:
 
 @app.callback()
 def root(
+    ctx: typer.Context,
     version: bool = typer.Option(
         False,
         "--version",
@@ -94,6 +96,13 @@ def root(
     ),
 ) -> None:
     """Run AuditFlow commands."""
+    if ctx.invoked_subcommand is None:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            from auditflow.menu import launch
+
+            launch()
+        else:
+            typer.echo(ctx.get_help())
 
 
 def main() -> None:
@@ -235,6 +244,59 @@ def preview(root: Path, operation) -> None:
     typer.echo("Preview only. No project files changed.")
     changes = plan_changes(root, operation)
     typer.echo("\n".join(changes) or "No changes.")
+
+
+@app.command("menu")
+def menu_command(
+    project: Optional[Path] = project_option(),
+    file: Optional[Path] = typer.Option(None, "--file", help="Show actions for an open document."),
+) -> None:
+    """Open the interactive audit menu."""
+    from auditflow.menu import launch
+
+    launch(project, file.resolve() if file else None)
+
+
+@app.command("upgrade")
+def upgrade_command(
+    project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Preview and update project support files. Back up changed settings."""
+    from auditflow.commands.workspace import upgrade
+    from auditflow.terminal import Back, Quit, Terminal
+
+    root = require_project(project)
+    ui = Terminal(read_project_language(root))
+    try:
+        changes = upgrade(root, dry_run=dry_run, confirm=ui.changes)
+    except (Back, Quit, EOFError):
+        typer.echo(ui.tr("Cancelled.", "Отменено."))
+        return
+    if dry_run:
+        typer.echo(ui.tr("Preview only.", "Предварительный просмотр."))
+        typer.echo("\n".join(changes))
+    if not changes:
+        typer.echo(ui.tr("Already up to date.", "Обновлений нет."))
+    elif not dry_run:
+        typer.echo(ui.tr("Updated.", "Обновлено."))
+
+
+@app.command("prepare")
+def prepare_command(
+    target: str = typer.Argument(..., help="fieldwork, discussion, report, review or archive"),
+    project: Optional[Path] = project_option(),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Prepare a set of documents together without recording milestone dates."""
+    from auditflow.commands.actions import prepare_bundle
+
+    changes, notes = prepare_bundle(require_project(project), target, dry_run=dry_run)
+    if dry_run:
+        typer.echo("Preview only. No project files changed.")
+    typer.echo("\n".join(changes) or "No changes.")
+    for note in notes:
+        typer.echo(f"Review: {note}")
 
 
 @app.command("questions")
