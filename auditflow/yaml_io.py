@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
 
@@ -91,3 +92,50 @@ def write_yaml_if_missing(
 
     write_yaml(path, data, width=width)
     return True
+
+
+def update_yaml(path: Path, edit) -> None:
+    """Apply a deterministic mapping edit, checking the result with the project YAML reader."""
+    try:
+        from ruamel.yaml import YAML
+        from ruamel.yaml.error import YAMLError
+    except ImportError as exc:
+        raise AuditFlowDataError("Install the updated AuditFlow package with ruamel.yaml to preserve YAML comments.") from exc
+
+    source = path.read_bytes().decode('utf-8-sig')
+    codec = YAML(typ="rt")
+    codec.preserve_quotes = True
+    codec.width = 120
+    codec.representer.yaml_representers = codec.representer.yaml_representers.copy()
+    codec.representer.yaml_representers[str] = (
+        lambda rep, value: rep.represent_scalar(
+            "tag:yaml.org,2002:str",
+            value,
+            style='"' if value.lower() in {"yes", "no", "on", "off", "y", "n"} else None,
+        )
+    )
+    try:
+        # Apply the same deterministic operation to plain YAML and the comment-aware copy.
+        # Decline ambiguous aliases or implicit conversions instead of changing unrelated data.
+        if any(
+            isinstance(t, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken))
+            for t in yaml.scan(source)
+        ):
+            raise AuditFlowDataError(f"{path.name}: edit YAML anchors directly")
+        expected = yaml.safe_load(source)
+        data = codec.load(source)
+        if not isinstance(expected, dict) or not isinstance(data, dict):
+            raise AuditFlowDataError(f"{path.name}: expected a YAML mapping")
+        edit(expected)
+        edit(data)
+        stream = io.StringIO()
+        codec.dump(data, stream)
+        result = stream.getvalue()
+        if yaml.safe_load(result) != expected:
+            raise AuditFlowDataError(f"{path.name}: cannot safely preserve YAML values")
+    except (YAMLError, yaml.YAMLError) as exc:
+        raise AuditFlowDataError(f"{path.name}: {exc}") from exc
+    if "\r\n" in source:
+        result = result.replace("\n", "\r\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(result.encode("utf-8"))

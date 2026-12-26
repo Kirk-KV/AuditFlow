@@ -1,0 +1,87 @@
+{
+  "AuditFlow • Risk": {
+    "scope": "yaml",
+    "prefix": "af-risk",
+    "body": [
+      "- id: \"R-${1:001}\"",
+      "  title: \"${2}\"",
+      "  rationale: \"${3}\""
+    ],
+    "description": "Риск / Risk"
+  },
+  "AuditFlow • Control": {
+    "scope": "yaml",
+    "prefix": "af-control",
+    "body": [
+      "- id: \"C-${1:001}\"",
+      "  risk_id: \"R-${2:001}\"",
+      "  description: \"${3}\"",
+      "  owner: \"${4}\"",
+      "  planning_approach: \"${5}\""
+    ],
+    "description": "Контроль / Control"
+  },
+  "AuditFlow • Test": {
+    "scope": "yaml",
+    "prefix": "af-test",
+    "body": [
+      "- id: \"T-${1:001}\"",
+      "  risk_id: \"R-${2:001}\"",
+      "  control_id: \"${3}\"",
+      "  test_objective: \"${4}\""
+    ],
+    "description": "Процедура / Recommended test"
+  },
+  "AuditFlow • Observation": {
+    "scope": "quarto,markdown",
+    "prefix": "af-obs",
+    "body": [
+      "```yaml",
+      "proposed_observation:",
+      "  title: \"${1}\"",
+      "```"
+    ],
+    "description": "Предложение наблюдения / Observation proposal"
+  },
+  "AuditFlow • Action": {
+    "scope": "yaml",
+    "prefix": "af-map",
+    "body": [
+      "- action_id: \"MAP-${1:001}\"",
+      "  action: \"${2}\"",
+      "  responsible_name: \"${3}\"",
+      "  due_date: \"${4}\""
+    ],
+    "description": "Мероприятие / Management action"
+  },
+  "AuditFlow • Question": {
+    "scope": "yaml",
+    "prefix": "af-question",
+    "body": [
+      "- id: \"Q-${1:001}\"",
+      "  question: \"${2}\"",
+      "  related_to: \"${3}\"",
+      "  requested_from: \"${4}\"",
+      "  status: ${5|open,waiting,resolved|}"
+    ],
+    "description": "Вопрос / Question"
+  },
+  "AuditFlow • Evidence": {
+    "scope": "quarto,markdown",
+    "prefix": "af-evidence",
+    "body": "[${1}](<../04_evidence/${2}>)",
+    "description": "Ссылка на доказательство / Evidence link"
+  },
+  "AuditFlow • Analysis": {
+    "scope": "quarto,markdown",
+    "prefix": "af-analysis",
+    "body": [
+      "```{python}",
+      "#| label: ${1:analysis}",
+      "#| echo: false",
+      "${0}",
+      "```"
+    ],
+    "description": "Аналитика / Analysis"
+  }
+}

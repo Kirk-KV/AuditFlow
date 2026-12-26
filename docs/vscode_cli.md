@@ -7,9 +7,32 @@ The command set is intentionally small. Commands should create or refresh artifa
 ## Everyday use
 
 Run `auditflow doctor` to check the local tools, then `auditflow init --interactive` for a guided start.
-New projects include local YAML schemas and tasks under **Tasks → Run Task → AuditFlow**.
-The validate task sends diagnostics to Problems. Existing projects can add missing files with
-`auditflow init .`. Merge any custom settings and tasks with the new templates separately.
+Open the audit folder in VS Code, save your edits and press **Ctrl+Shift+B**.
+Choose **Continue** or any other action. If you already have a default build task, use
+**Tasks → Run Task → AuditFlow 00**. Choose **AuditFlow 01** for actions on the active file.
+
+In a terminal run `auditflow` to open the menu or start a new project. Use arrow keys,
+Enter, Esc to go back and Q to exit. Basic terminals accept numbers, 0 to go back and
+`/cancel` inside forms. Explicit commands remain available for scripts.
+
+- Add a risk and decide whether to include it. Forms assign IDs and link controls and tests.
+- Navigate from a workpaper to its procedure, risk, observations or evidence. If the
+  `code` command is unavailable, the menu prints the path and line number.
+- On a workpaper, select an existing file in `04_evidence` or copy one into a category
+  and insert a relative link. Existing files and the evidence manifest stay untouched.
+  Questions inherit the document ID. Recording a request does not send anything.
+- **Prepare several documents** previews the files together, including updates to existing
+  documents. Manual sections remain editable. Bundles do not record milestone dates.
+  Individual creation actions still record their usual events.
+
+After updating the source, run `python -m pip install -e .` from the repository using the
+same environment. In an existing audit, run `auditflow upgrade --dry-run` to preview and
+`auditflow upgrade` to confirm. This adds missing tasks, snippets, settings, schemas and
+a question register if absent. Replaced files are backed up in `.vscode/.auditflow-backups/`.
+
+Use `auditflow menu --file initial_data.yml` for file actions. Preview a bundle with
+`auditflow prepare fieldwork --dry-run`. Without `--dry-run`, the command writes immediately.
+Other targets are `discussion`, `report`, `review` and `archive`.
 
 ```bash
 auditflow status --details
@@ -293,23 +316,12 @@ metadata-files:
   - ../styles/quarto-html.yml
 ```
 
-## VSCode Tasks
+## VS Code tasks and snippets
 
-The project template includes `.vscode` files so common commands can be exposed as tasks.
-
-Recommended tasks should mirror the current CLI:
-
-```text
-AuditFlow: Status
-AuditFlow: Create Planning
-AuditFlow: Create Audit Program
-AuditFlow: Create Workpapers
-AuditFlow: Create Observations
-AuditFlow: Create Report
-AuditFlow: Feedback Request
-AuditFlow: Feedback Summary
-AuditFlow: Create Archive
-```
+Tasks are numbered and use the audit language. **Show project problems** sends diagnostics
+to the Problems panel. Type `af-` and use Ctrl+Space to insert YAML snippets for risks,
+controls, tests, actions and questions, or QMD snippets for evidence links, analysis
+and observation proposals. Check IDs and indentation when inserting snippets by hand.
 
 ## Review and reuse
 

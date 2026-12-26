@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from auditflow.commands.workspace import starter_files
 from auditflow.errors import AuditFlowFileError
 from auditflow.localization import (
     DEFAULT_LANGUAGE,
@@ -207,27 +207,9 @@ def create_initial_project(
         project_root / "04_evidence" / "README.md",
     )
 
-    schemas = Path(__file__).resolve().parents[1] / "schemas"
-    for name in ("initial", "planning", "audit_program", "observations", "open_items"):
-        target = project_root / ".vscode/schemas" / f"{name}.schema.json"
-        if name == "initial":
-            sources = [json.loads((schemas / f"{part}.schema.json").read_text(encoding="utf-8"))
-                       for part in ("audit", "risks")]
-            content = json.dumps({"allOf": sources}, ensure_ascii=False, indent=2)
-        else:
-            content = (schemas / target.name).read_text(encoding="utf-8")
+    for rel, content in starter_files(language).items():
+        target = project_root / rel
         record_file(write_text_if_missing(target, content, overwrite=overwrite), target)
-
-    for file_name in ["settings.json", "tasks.json", "extensions.json"]:
-        target_path = project_root / ".vscode" / file_name
-        record_file(
-            write_text_if_missing(
-                target_path,
-                read_template(f".vscode/{file_name}"),
-                overwrite=overwrite,
-            ),
-            target_path,
-        )
 
     return {
         "project_root": project_root,

@@ -50,8 +50,14 @@ Create a new audit project:
 ```bash
 auditflow init "C:/Audits/2026-001_procurement"
 cd "C:/Audits/2026-001_procurement"
-auditflow status
+auditflow
 ```
+
+**For daily work**, open the audit folder in VS Code and press **Ctrl+Shift+B**.
+Choose **Continue** for the suggested next step or **Tasks → Run Task → AuditFlow 01**
+to link evidence or record a question from the active workpaper. The same menu opens
+with `auditflow` in a terminal. After updating the package, run
+[`auditflow upgrade`](./docs/vscode_cli.md#everyday-use) once inside an existing audit.
 
 Create the same workspace with Russian document templates:
 

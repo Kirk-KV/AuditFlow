@@ -39,7 +39,7 @@ def workpaper_title(row: dict[str, Any], default_title: str = "Workpaper") -> st
     return subject
 
 
-def sync_workpaper_title(path: Path, title: str) -> bool:
+def sync_workpaper_title(path: Path, title: str, *, require_generated: bool = False) -> bool:
     """Replace the title value and keep the rest of the file byte-for-byte."""
     content = path.read_bytes().decode("utf-8")
     header = FRONT_MATTER.match(content)
@@ -54,6 +54,8 @@ def sync_workpaper_title(path: Path, title: str) -> bool:
         return False
     audit = metadata.get("auditflow", {})
     previous = audit.get("generated_title") if isinstance(audit, dict) else None
+    if require_generated and previous is None:
+        return False
     if previous is not None and previous != metadata.get("title"):
         return False  # The auditor has chosen a custom title.
     if metadata.get("title") == title:
@@ -110,7 +112,10 @@ def build_workpaper_qmd(
     )
 
 
-def generate_workpapers(project_root: Path, overwrite: bool = False, *, existing_only: bool = False) -> dict[str, Any]:
+def generate_workpapers(
+    project_root: Path, overwrite: bool = False, *, existing_only: bool = False,
+    preserve_legacy_titles: bool = False,
+) -> dict[str, Any]:
     audit_program_path = project_root / "03_audit_program" / "audit_program.yml"
     workpapers_dir = project_root / "05_workpapers"
     workpapers_dir.mkdir(parents=True, exist_ok=True)
@@ -165,11 +170,14 @@ def generate_workpapers(project_root: Path, overwrite: bool = False, *, existing
     for row, workpaper_ref in validated_rows:
         target = workpapers_dir / f"{workpaper_ref}.qmd"
 
-        if existing_only and (not target.exists() or b"  generated_title:" not in target.read_bytes()):
+        if existing_only and not target.exists():
             skipped += 1
             continue
         if target.exists() and not overwrite:
-            if sync_workpaper_title(target, workpaper_title(row, default_title)):
+            if sync_workpaper_title(
+                target, workpaper_title(row, default_title),
+                require_generated=existing_only or preserve_legacy_titles,
+            ):
                 updated += 1
             else:
                 skipped += 1
